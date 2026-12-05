@@ -49,6 +49,7 @@ pub(crate) struct Inner {
     pub lists: RwLock<HashMap<MediaKind, Vec<ListEntry>>>,
     pub events: broadcast::Sender<CoreEvent>,
     pub outbox_wake: Notify,
+    pub downloads: crate::downloads::Transfers,
     /// Set while this core runs `match_all`, so a second run does not overlap it.
     pub matching: std::sync::atomic::AtomicBool,
     /// Der Player der GUI. Fehlt er, etwa ohne GStreamer, gibt es keine Wiedergabe.
@@ -244,6 +245,7 @@ impl Core {
             lists: RwLock::new(HashMap::new()),
             events,
             outbox_wake: Notify::new(),
+            downloads: crate::downloads::Transfers::default(),
             matching: std::sync::atomic::AtomicBool::new(false),
             player: options.player,
             active: Mutex::new(None),
@@ -256,6 +258,7 @@ impl Core {
 
         Self::restore_sessions(&inner).await?;
         crate::outbox::spawn_worker(Arc::clone(&inner));
+        crate::downloads::spawn_worker(Arc::clone(&inner));
         Ok(Self { inner })
     }
 

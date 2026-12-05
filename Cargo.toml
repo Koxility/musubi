@@ -59,6 +59,9 @@ strsim = "0.11"
 clap = { version = "4.6", features = ["derive"] }
 open = "5.4"
 rpassword = "7"
+# Offline downloads: checksums of finished files, and free space on the target drive
+sha2 = "0.11"
+fs4 = "1.1"
 
 # GUI
 iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced"] }

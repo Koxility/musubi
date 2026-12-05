@@ -388,6 +388,8 @@ impl App {
                 return Task::batch([home::load(self), library::reload_view(self)]);
             }
             CoreEvent::ListChanged(kind) => anilist::list_changed(self, kind),
+            // The Downloads page listens to these once it exists.
+            CoreEvent::DownloadsChanged | CoreEvent::DownloadProgress { .. } => {}
             CoreEvent::MappingsChanged => return mapping::load(self),
             CoreEvent::MatchProgress { done, total } => self.mapping.set_progress(done, total),
             CoreEvent::Notice { ok, message } => {

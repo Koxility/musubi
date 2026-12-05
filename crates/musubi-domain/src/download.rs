@@ -64,6 +64,9 @@ pub struct Download {
     #[serde(default)]
     pub subtitles: Vec<LocalSubtitle>,
     pub state: DownloadState,
+    /// Failed tries in a row; the wait before the next one grows with it.
+    #[serde(default)]
+    pub attempts: u32,
     /// Unix seconds; the queue runs oldest first.
     pub added_at: i64,
 }
@@ -79,6 +82,24 @@ impl Download {
         self.size
             .filter(|s| *s > 0)
             .map(|s| (self.received as f32 / s as f32).min(1.0))
+    }
+}
+
+/// A size for people, e.g. `820 MB` or `1.4 GB`, in decimal units like file managers use.
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else if value < 10.0 {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.0} {}", UNITS[unit])
     }
 }
 
@@ -187,6 +208,14 @@ mod tests {
                 assert!(!part.contains('\u{fffd}'), "cut inside a character");
             }
         }
+    }
+
+    #[test]
+    fn sizes_read_like_in_a_file_manager() {
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1_400_000_000), "1.4 GB");
+        assert_eq!(format_size(820_000_000), "820 MB");
+        assert_eq!(format_size(2_000_000_000_000), "2.0 TB");
     }
 
     #[test]

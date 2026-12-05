@@ -1552,3 +1552,320 @@ async fn an_archive_that_fails_its_checksum_is_not_installed() {
     assert!(matches!(result, Err(CoreError::Update(_))), "{result:?}");
     assert!(!prefix.join("installed").exists());
 }
+
+// Downloads -------------------------------------------------------------------------------
+
+use musubi_core::domain::{Download, DownloadState, Episode};
+
+/// SHA-256 of `0123456789`.
+const DIGITS_SHA256: &str = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882";
+
+fn show_episode(id: &str, number: u32) -> Episode {
+    Episode {
+        id: id.into(),
+        series_id: "s1".into(),
+        series_name: "Show".into(),
+        season_number: 1,
+        number,
+        name: format!("Ep {number}"),
+        overview: None,
+        runtime_secs: None,
+        played: false,
+        position_secs: 0,
+        has_image: false,
+    }
+}
+
+/// Jellyfin that describes `e1` as a 10-byte `mkv` with one external subtitle.
+async fn download_server() -> MockServer {
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/PlaybackInfo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "MediaSources": [{
+                "Id": "ms1", "Size": 10, "Container": "mkv",
+                "MediaStreams": [
+                    {"Type": "Subtitle", "Index": 2, "Codec": "ass", "Language": "eng", "IsExternal": true}
+                ]
+            }]
+        })))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/Videos/e1/ms1/Subtitles/2/Stream.ass"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"[Script Info]".to_vec()))
+        .mount(&jellyfin)
+        .await;
+    jellyfin
+}
+
+async fn download_core(dir: &Path, jellyfin: &MockServer) -> (Core, MockServer) {
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir, &anilist).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    (core, anilist)
+}
+
+/// Waits until the download of `e1` satisfies `done`.
+async fn wait_download(core: &Core, done: impl Fn(&Download) -> bool) -> Download {
+    timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(found) = core
+                .downloads()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|d| d.item_id == "e1")
+                .filter(|d| done(d))
+            {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("download never got there")
+}
+
+fn ranges(requests: &[Request]) -> Vec<Option<String>> {
+    requests
+        .iter()
+        .filter(|r| r.url.path() == "/Items/e1/Download")
+        .map(|r| {
+            r.headers
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_download_lands_complete_with_checksum_and_subtitles() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"0123456789".to_vec()),
+        )
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+
+    let queued = core
+        .download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+    let done = wait_download(&core, |d| d.state == DownloadState::Done).await;
+
+    let expected = core
+        .download_folder()
+        .join("Show/Season 01/Show - S01E01 - Ep 1.mkv");
+    assert_eq!(done.path, expected);
+    assert_eq!(std::fs::read(&done.path).unwrap(), b"0123456789");
+    assert!(!done.part_path().exists());
+    assert_eq!(done.sha256.as_deref(), Some(DIGITS_SHA256));
+    assert_eq!((done.size, done.received), (Some(10), 10));
+    assert_eq!(done.subtitles.len(), 1);
+    assert_eq!(
+        done.subtitles[0].path,
+        expected.with_file_name("Show - S01E01 - Ep 1.eng.ass")
+    );
+    assert_eq!(
+        std::fs::read(&done.subtitles[0].path).unwrap(),
+        b"[Script Info]"
+    );
+    assert!(core.verify_download("e1").await.unwrap());
+
+    // Asking again for a file that is already here changes nothing.
+    let again = core
+        .download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    assert_eq!(again, 0);
+}
+
+#[tokio::test]
+async fn a_broken_off_download_continues_where_it_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    // The first attempt breaks off after six of the ten bytes.
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"012345".to_vec()),
+        )
+        .up_to_n_times(1)
+        .mount(&jellyfin)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .and(wiremock::matchers::header("range", "bytes=6-"))
+        .and(wiremock::matchers::header("if-range", "\"v1\""))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 6-9/10")
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"6789".to_vec()),
+        )
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    let waiting = wait_download(&core, |d| matches!(d.state, DownloadState::Retrying { .. })).await;
+    assert_eq!(waiting.received, 6, "the partial file is kept");
+    assert_eq!(waiting.fraction(), Some(0.6));
+
+    // Retrying by hand skips the wait.
+    core.resume_download("e1").await.unwrap();
+    let done = wait_download(&core, |d| d.state == DownloadState::Done).await;
+
+    assert_eq!(std::fs::read(&done.path).unwrap(), b"0123456789");
+    assert_eq!(
+        done.sha256.as_deref(),
+        Some(DIGITS_SHA256),
+        "the checksum covers the bytes from both attempts"
+    );
+    let requests = jellyfin.received_requests().await.unwrap();
+    assert_eq!(ranges(&requests), [None, Some("bytes=6-".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_file_that_changed_on_the_server_is_fetched_whole_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"012345".to_vec()),
+        )
+        .up_to_n_times(1)
+        .mount(&jellyfin)
+        .await;
+    // The resume finds a new version, so the server ignores the range.
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v2\"")
+                .set_body_bytes(b"abcdefghij".to_vec()),
+        )
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    wait_download(&core, |d| matches!(d.state, DownloadState::Retrying { .. })).await;
+    core.resume_download("e1").await.unwrap();
+    let done = wait_download(&core, |d| d.state == DownloadState::Done).await;
+
+    assert_eq!(std::fs::read(&done.path).unwrap(), b"abcdefghij");
+    assert_eq!(done.etag.as_deref(), Some("\"v2\""));
+}
+
+#[tokio::test]
+async fn disabled_downloads_and_the_size_limit_stop_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    let failed = wait_download(&core, |d| matches!(d.state, DownloadState::Failed(_))).await;
+    let DownloadState::Failed(reason) = failed.state else {
+        unreachable!()
+    };
+    assert!(reason.contains("Allow media downloading"), "{reason}");
+
+    // A limit below the file's size stops it before the server is even asked.
+    core.set_download_limit(Some(5)).unwrap();
+    core.resume_download("e1").await.unwrap();
+    let failed = wait_download(
+        &core,
+        |d| matches!(&d.state, DownloadState::Failed(r) if !r.contains("Allow")),
+    )
+    .await;
+    assert!(
+        matches!(&failed.state, DownloadState::Failed(r) if r.contains("limit")),
+        "{:?}",
+        failed.state
+    );
+}
+
+#[tokio::test]
+async fn a_running_download_pauses_and_is_removed_with_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(30))
+                .set_body_bytes(b"0123456789".to_vec()),
+        )
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    wait_download(&core, |d| d.state == DownloadState::Active).await;
+    core.pause_download("e1").await.unwrap();
+    let paused = wait_download(&core, |d| d.state == DownloadState::Paused).await;
+
+    core.remove_download("e1").await.unwrap();
+    assert!(core.downloads().await.unwrap().is_empty());
+    assert!(!paused.part_path().exists());
+    assert!(
+        !core.download_folder().join("Show").exists(),
+        "empty folders go too"
+    );
+}
+
+#[tokio::test]
+async fn a_damaged_file_is_caught_by_the_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"0123456789".to_vec()))
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    let done = wait_download(&core, |d| d.state == DownloadState::Done).await;
+
+    std::fs::write(&done.path, b"0123456780").unwrap();
+
+    assert!(!core.verify_download("e1").await.unwrap());
+    let damaged = wait_download(&core, |d| matches!(d.state, DownloadState::Failed(_))).await;
+    assert!(
+        matches!(&damaged.state, DownloadState::Failed(r) if r.contains("damaged")),
+        "{:?}",
+        damaged.state
+    );
+}

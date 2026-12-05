@@ -635,6 +635,7 @@ mod tests {
             sha256: None,
             subtitles: vec![],
             state: DownloadState::Queued,
+            attempts: 0,
             added_at,
         }
     }
