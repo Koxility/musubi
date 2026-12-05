@@ -380,11 +380,22 @@ impl ListEntry {
         matches!(self.status, ListStatus::Current | ListStatus::Repeating)
     }
 
-    /// Bereits ausgestrahlte Episoden, die noch nicht gesehen sind.
+    /// Episodes of an airing title that have aired but are not watched yet. Zero for a
+    /// title without upcoming airings.
     pub fn episodes_behind(&self) -> u32 {
         self.media.next_airing.map_or(0, |next| {
             next.episode.saturating_sub(1).saturating_sub(self.progress)
         })
+    }
+
+    /// Whether at least one released unit is still open, as far as AniList knows. An airing
+    /// anime counts up to its last aired episode; anything else up to its total, and without
+    /// a known total it is always open.
+    pub fn is_behind(&self) -> bool {
+        match (self.media.kind, self.media.next_airing) {
+            (MediaKind::Anime, Some(_)) => self.episodes_behind() > 0,
+            _ => self.media.total_units().is_none_or(|t| self.progress < t),
+        }
     }
 }
 
@@ -791,6 +802,43 @@ mod tests {
         assert_eq!(watching(1, 7, Some((0, 8)), 0).episodes_behind(), 0);
         assert_eq!(watching(1, 9, Some((0, 8)), 0).episodes_behind(), 0);
         assert_eq!(watching(1, 2, None, 0).episodes_behind(), 0);
+    }
+
+    #[test]
+    fn behind_follows_aired_episodes_then_the_total() {
+        let finished = |progress, total| {
+            let mut entry = watching(1, progress, None, 0);
+            entry.media.episodes = total;
+            entry
+        };
+        let airing = |progress, next, total| {
+            let mut entry = watching(1, progress, Some((0, next)), 0);
+            entry.media.episodes = total;
+            entry
+        };
+        // (entry, behind)
+        let cases = [
+            (airing(2, 8, Some(12)), true),
+            (airing(7, 8, Some(12)), false),
+            // Only the first episode is announced: nothing has aired yet.
+            (airing(0, 1, None), false),
+            (finished(11, Some(12)), true),
+            (finished(12, Some(12)), false),
+            // Without a total AniList cannot say the user is caught up.
+            (finished(30, None), true),
+        ];
+        for (index, (entry, behind)) in cases.iter().enumerate() {
+            assert_eq!(entry.is_behind(), *behind, "case {index}");
+        }
+    }
+
+    #[test]
+    fn manga_is_behind_until_its_chapter_total() {
+        let mut entry = watching(1, 40, None, 0);
+        entry.media.kind = MediaKind::Manga;
+        assert!(entry.is_behind());
+        entry.media.chapters = Some(40);
+        assert!(!entry.is_behind());
     }
 
     #[test]

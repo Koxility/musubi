@@ -643,6 +643,12 @@ fn can_increment(entry: &ListEntry) -> bool {
     entry.media.total_units().is_none_or(|t| entry.progress < t)
 }
 
+/// Whether an entry offers "+1" at all. An anime only does while AniList knows an aired
+/// episode the user has not counted yet; a manga always does and greys it out at the total.
+fn shows_plus_one(entry: &ListEntry) -> bool {
+    entry.is_watching() && (entry.media.kind == MediaKind::Manga || entry.is_behind())
+}
+
 /// The "+1" action of an entry, disabled once the progress has reached the total.
 fn plus_one<'a>(entry: &ListEntry) -> Element<'a, Msg> {
     let tip = if entry.media.kind == MediaKind::Anime {
@@ -732,7 +738,7 @@ fn entry_card<'a>(app: &'a App, entry: &ListEntry, size: ViewSize) -> Element<'a
         marks = marks.push(ui::badge_row(format!("{behind} behind"), theme::WARN));
     }
     marks = marks.push(ui::spacer());
-    if entry.is_watching() {
+    if shows_plus_one(entry) {
         marks = marks.push(plus_one(entry));
     }
     let side = cover_size.0 + 2.0 * CARD_PADDING;
@@ -960,7 +966,8 @@ fn list_row<'a>(
     .padding([6.0, theme::S2])
     .style(theme::row_button)
     .on_press(Msg::OpenEditor(entry.clone()));
-    let plus: Element<'a, Msg> = if entry.is_watching() {
+    // The column keeps its width when the button is hidden, so the rows stay aligned.
+    let plus: Element<'a, Msg> = if shows_plus_one(entry) {
         plus_one(entry)
     } else {
         Space::new().into()

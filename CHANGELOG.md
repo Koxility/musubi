@@ -6,6 +6,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- **`+1` only when you are behind.** On the AniList page an anime shows the `+1` pill only while AniList knows an aired episode you have not counted yet: up to the latest aired episode of an airing show, up to the last episode of a finished one. Once you are caught up it is hidden instead of greyed out. Manga are unchanged.
 - **One PKGBUILD at the repository root.** On Arch, `git clone`, `cd musubi` and `makepkg -si` build and install the checkout you cloned. It replaces the two PKGBUILDs in `packaging/aur/` (`musubi` and `musubi-bin`), which are gone; `makepkg -si` replaces an installed `musubi-bin`.
 - **The in-app update for Arch packages builds the release tag.** It clones the new version's tag and runs `makepkg -si` there, and is offered as soon as the release is out.
 
