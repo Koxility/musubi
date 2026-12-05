@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::mpsc;
 
-use musubi_domain::{EntryPatch, Mapping, MappingSource};
+use musubi_domain::{Download, EntryPatch, Mapping, MappingSource};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rusqlite_migration::{M, Migrations};
 use serde::de::DeserializeOwned;
@@ -26,8 +26,9 @@ pub enum DbError {
     Closed,
 }
 
-const MIGRATIONS: &[M<'_>] = &[M::up(
-    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS: &[M<'_>] = &[
+    M::up(
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
      CREATE TABLE mappings (
         jellyfin_id TEXT NOT NULL,
         season INTEGER NOT NULL,
@@ -67,7 +68,18 @@ const MIGRATIONS: &[M<'_>] = &[M::up(
         ok INTEGER NOT NULL,
         message TEXT NOT NULL
      );",
-)];
+    ),
+    // A download is stored whole as JSON; its own columns only serve lookups and order.
+    M::up(
+        "CREATE TABLE downloads (
+            item_id TEXT PRIMARY KEY,
+            title_id TEXT NOT NULL,
+            added_at INTEGER NOT NULL,
+            data TEXT NOT NULL
+         );
+         CREATE INDEX downloads_title ON downloads (title_id);",
+    ),
+];
 
 /// Ein ausstehender Schreibzugriff auf AniList.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -518,6 +530,53 @@ impl Db {
         .await
     }
 
+    // Downloads --------------------------------------------------------------------------
+
+    /// Saves a download, replacing the stored one with the same item ID.
+    pub async fn download_put(&self, download: &Download) -> Result<(), DbError> {
+        let (item_id, title_id, added_at) = (
+            download.item_id.clone(),
+            download.title_id.clone(),
+            download.added_at,
+        );
+        let data = serde_json::to_string(download)?;
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO downloads (item_id, title_id, added_at, data) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (item_id) DO UPDATE SET
+                    title_id = excluded.title_id, data = excluded.data",
+                params![item_id, title_id, added_at, data],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Every download, oldest first, which is the order the queue runs in.
+    pub async fn downloads(&self) -> Result<Vec<Download>, DbError> {
+        self.call(|c| {
+            let mut statement =
+                c.prepare("SELECT data FROM downloads ORDER BY added_at, item_id")?;
+            let texts = statement
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(texts
+                .iter()
+                .map(|t| serde_json::from_str(t))
+                .collect::<Result<Vec<Download>, _>>()?)
+        })
+        .await
+    }
+
+    pub async fn download_delete(&self, item_id: &str) -> Result<(), DbError> {
+        let item_id = item_id.to_owned();
+        self.call(move |c| {
+            c.execute("DELETE FROM downloads WHERE item_id = ?1", [item_id])?;
+            Ok(())
+        })
+        .await
+    }
+
     // Protokoll --------------------------------------------------------------------------
 
     pub async fn log_sync(&self, at: i64, ok: bool, message: &str) -> Result<(), DbError> {
@@ -555,7 +614,67 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use musubi_domain::DownloadState;
+
     use super::*;
+
+    fn download(item_id: &str, added_at: i64) -> Download {
+        Download {
+            item_id: item_id.into(),
+            title_id: "s1".into(),
+            title: "Show".into(),
+            season: Some(1),
+            episode: Some(1),
+            name: "Episode".into(),
+            path: PathBuf::from("/v/Show/e.mkv"),
+            size: Some(10),
+            received: 0,
+            etag: None,
+            sha256: None,
+            subtitles: vec![],
+            state: DownloadState::Queued,
+            added_at,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_downloads_is_upgraded_and_keeps_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("musubi.db");
+        {
+            let mut old = Connection::open(&file).unwrap();
+            Migrations::from_slice(&MIGRATIONS[..1])
+                .to_latest(&mut old)
+                .unwrap();
+            old.execute("INSERT INTO meta (key, value) VALUES ('k', 'v')", [])
+                .unwrap();
+        }
+        let db = Db::open(&file).unwrap();
+        assert_eq!(db.meta_get("k").await.unwrap().as_deref(), Some("v"));
+        db.download_put(&download("e1", 1)).await.unwrap();
+        assert_eq!(db.downloads().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn downloads_are_kept_replaced_in_place_and_removed() {
+        let db = Db::open_in_memory().unwrap();
+        db.download_put(&download("e2", 20)).await.unwrap();
+        db.download_put(&download("e1", 10)).await.unwrap();
+        let mut done = download("e2", 20);
+        done.state = DownloadState::Done;
+        done.sha256 = Some("ab".into());
+        db.download_put(&done).await.unwrap();
+
+        let all = db.downloads().await.unwrap();
+        let ids: Vec<&str> = all.iter().map(|d| d.item_id.as_str()).collect();
+        assert_eq!(ids, ["e1", "e2"], "oldest first, no duplicate");
+        assert_eq!(all[1], done);
+
+        db.download_delete("e1").await.unwrap();
+        assert_eq!(db.downloads().await.unwrap(), [done]);
+    }
 
     fn save(media_id: i64, progress: Option<u32>, notes: Option<&str>) -> OutboxOp {
         OutboxOp::Save(EntryPatch {
