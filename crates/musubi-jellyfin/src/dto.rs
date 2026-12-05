@@ -185,6 +185,8 @@ pub struct MediaSourceDto {
     pub id: String,
     #[serde(rename = "ETag")]
     pub e_tag: Option<String>,
+    pub size: Option<u64>,
+    pub container: Option<String>,
     pub supports_direct_play: bool,
     pub supports_direct_stream: bool,
     pub transcoding_url: Option<String>,
