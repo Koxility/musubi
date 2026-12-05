@@ -905,6 +905,7 @@ mod tests {
             played: false,
             unplayed_count: None,
             position_secs: 0,
+            favorite: false,
         }
     }
 

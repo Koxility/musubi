@@ -464,6 +464,21 @@ impl Client {
         Ok(())
     }
 
+    /// Adds the item to the user's Jellyfin favorites or removes it.
+    pub async fn set_favorite(&self, user_id: &str, item_id: &str, favorite: bool) -> Result<()> {
+        let method = if favorite {
+            Method::POST
+        } else {
+            Method::DELETE
+        };
+        Self::send(
+            self.request(method, &format!("UserFavoriteItems/{item_id}"))
+                .query(&[("userId", user_id)]),
+        )
+        .await?;
+        Ok(())
+    }
+
     fn shelf_params(user_id: &str, limit: u32) -> Vec<(&'static str, String)> {
         vec![
             ("userId", user_id.to_owned()),

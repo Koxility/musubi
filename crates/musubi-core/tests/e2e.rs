@@ -258,6 +258,7 @@ fn series() -> LibraryItem {
         played: false,
         unplayed_count: None,
         position_secs: 1,
+        favorite: false,
     }
 }
 
@@ -429,6 +430,59 @@ async fn without_a_player_playback_fails_with_a_hint() {
     );
     assert!(error.to_string().contains("GStreamer"), "{error}");
     assert!(!core.is_playing());
+}
+
+#[tokio::test]
+async fn favorites_are_read_from_and_written_to_jellyfin() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/s1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Id": "s1", "Name": "Show", "Type": "Series", "UserData": {"IsFavorite": true}
+        })))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(path("/UserFavoriteItems/s1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"IsFavorite": false})))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    assert!(core.library_item("s1").await.unwrap().favorite);
+
+    let mut events = core.subscribe();
+    core.set_favorite("s1", false).await.unwrap();
+    wait_event(&mut events, |e| *e == CoreEvent::LibraryChanged).await;
+    core.set_favorite("s1", true).await.unwrap();
+
+    let calls: Vec<(String, String)> = jellyfin
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().starts_with("/UserFavoriteItems/"))
+        .map(|r| {
+            let call = format!("{} {}", r.method, r.url.path());
+            (call, r.url.query().unwrap_or_default().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (
+                "DELETE /UserFavoriteItems/s1".to_owned(),
+                "userId=u1".to_owned()
+            ),
+            (
+                "POST /UserFavoriteItems/s1".to_owned(),
+                "userId=u1".to_owned()
+            ),
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

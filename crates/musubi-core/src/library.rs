@@ -178,4 +178,15 @@ impl Core {
         self.inner.emit(crate::CoreEvent::LibraryChanged);
         Ok(())
     }
+
+    /// Adds a series or movie to the Jellyfin favorites or removes it.
+    pub async fn set_favorite(&self, item_id: &str, favorite: bool) -> Result<()> {
+        let session = self.require_jellyfin()?;
+        session
+            .client
+            .set_favorite(&session.user_id, item_id, favorite)
+            .await?;
+        self.inner.emit(crate::CoreEvent::LibraryChanged);
+        Ok(())
+    }
 }

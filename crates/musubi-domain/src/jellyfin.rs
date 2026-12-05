@@ -38,6 +38,9 @@ pub struct LibraryItem {
     pub played: bool,
     pub unplayed_count: Option<u32>,
     pub position_secs: u64,
+    /// Marked as a favorite in Jellyfin. Missing in caches from older versions.
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 /// Eintrag eines Regals auf der Startseite.

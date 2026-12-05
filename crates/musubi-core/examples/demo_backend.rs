@@ -12,8 +12,9 @@
 //! With `--update` it also stands in for GitHub and announces a newer release. Point
 //! `MUSUBI_DEV_UPDATE_ENDPOINT` at the printed `UPDATE` URL to see the update button.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -43,6 +44,16 @@ const SHOWS: [(&str, &str, i32, u32, &str); 6] = [
 
 /// Adresse der Jellyfin-Attrappe, die auch die Cover für AniList ausliefert.
 static IMAGE_BASE: OnceLock<String> = OnceLock::new();
+
+/// Titles marked as Jellyfin favorites; the heart on a title page changes them.
+static FAVORITES: LazyLock<Mutex<BTreeSet<String>>> =
+    LazyLock::new(|| Mutex::new(BTreeSet::from(["s-frieren".to_owned()])));
+
+fn is_favorite(id: &str) -> bool {
+    FAVORITES
+        .lock()
+        .is_ok_and(|favorites| favorites.contains(id))
+}
 
 /// Unkomprimiertes PNG, damit die Attrappe ohne Bildbibliothek auskommt.
 fn png(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
@@ -162,7 +173,10 @@ fn series_json((id, name, year, episodes, status): (&str, &str, i32, u32, &str))
         "Overview": format!("Demo overview of {name}."),
         "Genres": ["Fantasy", "Adventure"], "CommunityRating": 8.4,
         "ImageTags": {"Primary": "demo"}, "BackdropImageTags": ["demo"],
-        "UserData": {"Played": id == "s-mob", "UnplayedItemCount": if id == "s-mob" { 0 } else { episodes }},
+        "UserData": {
+            "Played": id == "s-mob", "UnplayedItemCount": if id == "s-mob" { 0 } else { episodes },
+            "IsFavorite": is_favorite(id),
+        },
     })
 }
 
@@ -289,8 +303,6 @@ fn profile_json() -> Value {
 async fn jellyfin(video: Option<PathBuf>) -> MockServer {
     let server = MockServer::start().await;
     let _ = IMAGE_BASE.set(server.uri());
-    let items: Vec<Value> = SHOWS.iter().copied().map(series_json).collect();
-    let total = items.len();
     Mock::given(method("GET"))
         .and(path("/System/Info/Public"))
         .respond_with(ok(json!({"ServerName": "Demo"})))
@@ -333,15 +345,25 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
         ]})))
         .mount(&server)
         .await;
-    let latest: Vec<Value> = SHOWS.iter().map(|s| series_json(*s)).collect();
+    // Built per request, so a changed favorite shows on the next load.
+    let shows = || {
+        SHOWS
+            .iter()
+            .copied()
+            .map(series_json)
+            .collect::<Vec<Value>>()
+    };
     Mock::given(method("GET"))
         .and(path("/Items/Latest"))
-        .respond_with(ok(json!(latest)))
+        .respond_with(move |_: &Request| ok(json!(shows())))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/Items"))
-        .respond_with(ok(json!({"Items": items, "TotalRecordCount": total})))
+        .respond_with(move |_: &Request| {
+            let items = shows();
+            ok(json!({"TotalRecordCount": items.len(), "Items": items}))
+        })
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -377,6 +399,21 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
     Mock::given(method("POST")).and(path_regex("^/Items/[^/]+/PlaybackInfo$"))
         .respond_with(ok(json!({"PlaySessionId": "ps", "MediaSources": [{"Id": "ms", "SupportsDirectStream": true}]})))
         .mount(&server).await;
+    Mock::given(path_regex("^/UserFavoriteItems/[^/]+$"))
+        .respond_with(|request: &Request| {
+            let id = request.url.path().rsplit('/').next().unwrap_or_default();
+            let favorite = request.method.as_str() == "POST";
+            if let Ok(mut favorites) = FAVORITES.lock() {
+                if favorite {
+                    favorites.insert(id.to_owned());
+                } else {
+                    favorites.remove(id);
+                }
+            }
+            ok(json!({"IsFavorite": favorite}))
+        })
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path_regex("^/(Sessions/|UserPlayedItems/)"))
         .respond_with(ResponseTemplate::new(204))

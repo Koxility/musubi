@@ -130,6 +130,10 @@ pub enum Msg {
     Season(u32),
     Play(LibraryItem, Option<String>),
     SetPlayed(String, bool),
+    /// Adds the title to the Jellyfin favorites or removes it.
+    SetFavorite(String, bool),
+    /// Jellyfin's answer; on an error the heart goes back to what it showed.
+    Favorited(String, bool, Result<(), String>),
     EditEntry(LibraryItem),
     /// Which list "Add to AniList" puts the title on.
     AddStatus(ListStatus),
@@ -319,6 +323,21 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Message::Notify,
             );
         }
+        Msg::SetFavorite(id, favorite) => {
+            // The heart flips at once; Jellyfin's answer only matters if it refuses.
+            set_favorite_shown(app, &id, favorite);
+            let core = app.core.clone();
+            let key = id.clone();
+            return ui::perform(
+                async move { core.set_favorite(&key, favorite).await },
+                move |r| Message::Library(Msg::Favorited(id.clone(), favorite, r)),
+            );
+        }
+        Msg::Favorited(_, _, Ok(())) => {}
+        Msg::Favorited(id, favorite, Err(error)) => {
+            set_favorite_shown(app, &id, !favorite);
+            app.toast(error, false);
+        }
         Msg::EditEntry(item) => {
             let season = selected_season(app, &item.id);
             anilist::open_editor_for(app, &item, season);
@@ -369,6 +388,16 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// Shows `favorite` for this title on the open detail page and in the loaded rows.
+fn set_favorite_shown(app: &mut App, id: &str, favorite: bool) {
+    if let Some(detail) = app.library.detail.as_mut().filter(|d| d.item.id == id) {
+        detail.item.favorite = favorite;
+    }
+    for row in app.library.rows.iter_mut().filter(|r| r.item.id == id) {
+        row.item.favorite = favorite;
+    }
 }
 
 /// Überträgt geänderte Zuordnungen auf die geladenen Zeilen, ohne die Bibliothek neu zu laden.
@@ -1111,6 +1140,23 @@ fn anilist_summary<'a>(app: &'a App, item: &'a LibraryItem) -> Element<'a, Msg> 
     .into()
 }
 
+/// The heart of the title page: outlined, or filled in Jellyfin red for a favorite.
+fn favorite_button(item: &LibraryItem) -> Element<'_, Msg> {
+    let (glyph, tint, tip) = if item.favorite {
+        (Icon::HeartFilled, theme::WATCH, "Remove from favorites")
+    } else {
+        (Icon::Heart, theme::TEXT, "Add to favorites")
+    };
+    ui::icon_button(
+        glyph,
+        20.0,
+        tint,
+        Some(Msg::SetFavorite(item.id.clone(), !item.favorite)),
+        tip,
+        theme::ghost_button,
+    )
+}
+
 pub fn detail_view(app: &App) -> Element<'_, Message> {
     let Some(detail) = &app.library.detail else {
         return Space::new().into();
@@ -1189,6 +1235,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                     },
                     theme::ghost_button,
                 ),
+                favorite_button(item),
             ]
             .spacing(theme::S3)
             .align_y(Center),
