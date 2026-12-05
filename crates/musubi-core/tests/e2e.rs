@@ -1869,3 +1869,34 @@ async fn a_damaged_file_is_caught_by_the_check() {
         damaged.state
     );
 }
+
+#[tokio::test]
+async fn watched_downloads_can_be_cleared_in_one_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"0123456789".to_vec()))
+        .mount(&jellyfin)
+        .await;
+    let (core, _anilist) = download_core(dir.path(), &jellyfin).await;
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    let done = wait_download(&core, |d| d.state == DownloadState::Done).await;
+
+    // Not watched yet: nothing goes.
+    assert_eq!(core.remove_watched_downloads().await.unwrap(), 0);
+    Mock::given(method("GET"))
+        .and(path("/Shows/s1/Episodes"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Items": [episode("e1", 1, true, 0)]})),
+        )
+        .with_priority(1)
+        .mount(&jellyfin)
+        .await;
+
+    assert_eq!(core.remove_watched_downloads().await.unwrap(), 1);
+    assert!(core.downloads().await.unwrap().is_empty());
+    assert!(!done.path.exists());
+}

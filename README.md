@@ -30,6 +30,10 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
+
+**Offline** — your own Jellyfin titles on this computer.
+
+- Download a movie, a season or single episodes from the title page. An interrupted download continues where it stopped, every finished file is checked against its size and keeps a checksum for later checks, and downloads stay within a size limit and leave 2 GB free on the drive.
 - A profile page with your statistics: time watched, scores, genres, formats and release years.
 
 **Connect** — the knot between the two.
@@ -146,6 +150,7 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Library** | Browse, search and filter your Jellyfin library and your favorites; open a title for its seasons, episodes and AniList entry |
 | **AniList** | Airing titles, everything in progress, and your anime and manga lists with editing and `+1` |
 | **Profile** | Your AniList statistics for anime and manga |
+| **Downloads** | What is on this computer, the download queue, and the folder and space downloads use |
 | **Mapping** | Check and change which AniList entry each season belongs to |
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
 | **Settings** | Accounts, sync and playback options, and updates |
@@ -164,11 +169,17 @@ Musubi checks GitHub for a newer release every time it starts. When one is out, 
 
 The check is a single request to `api.github.com`. It carries Musubi's version and nothing about your accounts or library.
 
+### Downloads
+
+The download button on a title page fetches the movie or the season on screen; each episode row has its own. Files go to `~/Videos/Musubi` (your videos folder, if it has another name), one folder per title and season. *Storage* on the Downloads page picks another folder with your desktop's folder dialog, which needs `xdg-desktop-portal`; without it, set `folder` under `[downloads]` in `config.toml`. Downloads you already have stay where they are.
+
+Your Jellyfin user needs the permission *Allow media downloading*, which an administrator sets under *Users*. Without it, Musubi says so instead of downloading.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| `Ctrl+1` … `Ctrl+7` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile |
+| `Ctrl+1` … `Ctrl+8` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Downloads |
 | `Ctrl+R` | Refresh |
 | `Ctrl+B` | Show or hide the sidebar |
 | `Esc` | Close a dialog, the detail page or the player |

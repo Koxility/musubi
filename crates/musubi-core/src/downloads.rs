@@ -405,6 +405,16 @@ async fn transfer(
         download.size = media.size;
     }
     received.store(from, Ordering::Relaxed);
+    // The size and the file name are known now. Stored first, so a list the GUI reloads
+    // meanwhile has them too; then the queue shows them before the first byte arrives.
+    if let Err(error) = inner.db.download_put(download).await {
+        return Outcome::Fail(error.to_string());
+    }
+    inner.emit(CoreEvent::DownloadProgress {
+        item_id: download.item_id.clone(),
+        received: from,
+        total: download.size,
+    });
     if download.size.is_some_and(|size| from > size) {
         let _ = tokio::fs::remove_file(&part).await;
         from = 0;
@@ -880,6 +890,53 @@ impl Core {
         self.update_config(|config| config.downloads.folder = Some(folder))?;
         self.inner.emit(CoreEvent::DownloadsChanged);
         Ok(())
+    }
+
+    /// Sends new downloads to the default folder again, `Musubi` in the videos folder.
+    pub fn reset_download_folder(&self) -> Result<()> {
+        self.update_config(|config| config.downloads.folder = None)?;
+        self.inner.emit(CoreEvent::DownloadsChanged);
+        Ok(())
+    }
+
+    /// Deletes the finished downloads that Jellyfin has marked as watched. Returns how many
+    /// files went.
+    pub async fn remove_watched_downloads(&self) -> Result<usize> {
+        let session = self.require_jellyfin()?;
+        let done: Vec<Download> = self
+            .inner
+            .db
+            .downloads()
+            .await?
+            .into_iter()
+            .filter(|d| d.state == DownloadState::Done)
+            .collect();
+        let mut titles: Vec<(&str, bool)> = done
+            .iter()
+            .map(|d| (d.title_id.as_str(), d.season.is_some()))
+            .collect();
+        titles.sort_unstable();
+        titles.dedup();
+        let mut watched = std::collections::HashSet::new();
+        for (title_id, series) in titles {
+            if series {
+                let episodes = session.client.episodes(&session.user_id, title_id).await?;
+                watched.extend(episodes.into_iter().filter(|e| e.played).map(|e| e.id));
+            } else if session
+                .client
+                .item(&session.user_id, title_id)
+                .await?
+                .is_some_and(|movie| movie.played)
+            {
+                watched.insert(title_id.to_owned());
+            }
+        }
+        let mut removed = 0;
+        for download in done.iter().filter(|d| watched.contains(&d.item_id)) {
+            self.remove_download(&download.item_id).await?;
+            removed += 1;
+        }
+        Ok(removed)
     }
 
     /// Sets or clears the most bytes all downloads may take.

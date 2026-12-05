@@ -4,17 +4,17 @@ use iced::widget::{
     Space, button, center, column, container, pick_list, responsive, row, stack, text, text_input,
 };
 use iced::{Bottom, Center, Color, Element, Fill, Task};
+use musubi_core::domain::{DownloadState, Episode, ListEntry, ListStatus, MediaKind};
 use musubi_core::domain::{
     ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Mapping,
     MappingSource, is_unsure, season_mappings,
 };
-use musubi_core::domain::{ListEntry, ListStatus, MediaKind};
 use musubi_core::{EpisodeRow, LibraryRow, ViewConfig, ViewMode, ViewSize};
 
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{anilist, mapping, theme, ui};
+use crate::{anilist, downloads, mapping, theme, ui};
 
 /// Inset of the cards, so the hover surface shows around the poster.
 const CARD_PADDING: f32 = 6.0;
@@ -140,6 +140,13 @@ pub enum Msg {
     SetFavorite(String, bool),
     /// Jellyfin's answer; on an error the heart goes back to what it showed.
     Favorited(String, bool, Result<(), String>),
+    /// Downloads the movie, or the season on screen.
+    DownloadShown,
+    DownloadEpisode(String),
+    /// Continues a paused or failed download.
+    RetryDownload(String),
+    Queued(Result<usize, String>),
+    ShowDownloads,
     EditEntry(LibraryItem),
     /// Which list "Add to AniList" puts the title on.
     AddStatus(ListStatus),
@@ -366,6 +373,52 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             set_favorite_shown(app, &id, !favorite);
             app.toast(error, false);
         }
+        Msg::DownloadShown => {
+            let Some(detail) = &app.library.detail else {
+                return Task::none();
+            };
+            let item = detail.item.clone();
+            let core = app.core.clone();
+            if item.kind == ItemKind::Movie {
+                return ui::perform(async move { core.download_movie(&item).await }, |r| {
+                    Message::Library(Msg::Queued(r))
+                });
+            }
+            let episodes = shown_episodes(detail);
+            return ui::perform(
+                async move { core.download_episodes(&item, &episodes).await },
+                |r| Message::Library(Msg::Queued(r)),
+            );
+        }
+        Msg::DownloadEpisode(id) => {
+            let Some(detail) = &app.library.detail else {
+                return Task::none();
+            };
+            let item = detail.item.clone();
+            let episodes: Vec<Episode> = detail
+                .episodes
+                .iter()
+                .filter(|e| e.episode.id == id)
+                .map(|e| e.episode.clone())
+                .collect();
+            let core = app.core.clone();
+            return ui::perform(
+                async move { core.download_episodes(&item, &episodes).await },
+                |r| Message::Library(Msg::Queued(r)),
+            );
+        }
+        Msg::RetryDownload(id) => {
+            let core = app.core.clone();
+            return ui::perform(
+                async move { core.resume_download(&id).await },
+                Message::Notify,
+            );
+        }
+        Msg::Queued(Ok(0)) => {}
+        Msg::Queued(Ok(1)) => app.toast("Downloading 1 file", true),
+        Msg::Queued(Ok(n)) => app.toast(format!("Downloading {n} files"), true),
+        Msg::Queued(Err(error)) => app.toast(error, false),
+        Msg::ShowDownloads => return downloads::show(),
         Msg::EditEntry(item) => {
             let season = selected_season(app, &item.id);
             anilist::open_editor_for(app, &item, season);
@@ -932,6 +985,7 @@ fn episode_row<'a>(
         .spacing(6)
         .width(Fill),
         row![
+            episode_download(app, &episode.id),
             ui::icon_button(
                 Icon::Play,
                 16.0,
@@ -1184,6 +1238,130 @@ fn anilist_summary<'a>(app: &'a App, item: &'a LibraryItem) -> Element<'a, Msg> 
     .into()
 }
 
+/// Episodes of the season on screen.
+fn shown_episodes(detail: &Detail) -> Vec<Episode> {
+    detail
+        .episodes
+        .iter()
+        .filter(|e| Some(e.episode.season_number) == detail.season)
+        .map(|e| e.episode.clone())
+        .collect()
+}
+
+/// Downloads the movie or the season on screen. Once every file is here it shows so and
+/// leads to the Downloads page; while some are on their way it leads there too.
+fn download_button<'a>(app: &'a App, detail: &'a Detail) -> Element<'a, Msg> {
+    let movie = detail.item.kind == ItemKind::Movie;
+    let ids: Vec<String> = if movie {
+        vec![detail.item.id.clone()]
+    } else {
+        shown_episodes(detail).into_iter().map(|e| e.id).collect()
+    };
+    let states: Vec<Option<&DownloadState>> = ids
+        .iter()
+        .map(|id| downloads::find(app, id).map(|d| &d.state))
+        .collect();
+    let all_done = !states.is_empty()
+        && states
+            .iter()
+            .all(|s| matches!(s, Some(DownloadState::Done)));
+    let on_its_way = states.iter().all(|s| {
+        matches!(
+            s,
+            Some(
+                DownloadState::Done
+                    | DownloadState::Queued
+                    | DownloadState::Active
+                    | DownloadState::Retrying { .. }
+            )
+        )
+    });
+    let (glyph, message, tip) = if all_done {
+        (
+            Icon::Downloaded,
+            Some(Msg::ShowDownloads),
+            if movie {
+                "Downloaded · show in Downloads"
+            } else {
+                "Season downloaded · show in Downloads"
+            },
+        )
+    } else if !states.is_empty() && on_its_way {
+        (
+            Icon::Download,
+            Some(Msg::ShowDownloads),
+            "Downloading · show progress",
+        )
+    } else {
+        (
+            Icon::Download,
+            (!states.is_empty()).then_some(Msg::DownloadShown),
+            if movie {
+                "Download for offline"
+            } else {
+                "Download this season for offline"
+            },
+        )
+    };
+    ui::icon_button(glyph, 20.0, theme::TEXT, message, tip, theme::ghost_button)
+}
+
+/// The download state of one episode, as a small button in its row.
+fn episode_download<'a>(app: &'a App, episode_id: &str) -> Element<'a, Msg> {
+    let quiet = |glyph, color, message, tip| {
+        ui::icon_button(glyph, 16.0, color, Some(message), tip, theme::quiet)
+    };
+    let Some(download) = downloads::find(app, episode_id) else {
+        return quiet(
+            Icon::Download,
+            theme::TEXT_2,
+            Msg::DownloadEpisode(episode_id.to_owned()),
+            "Download for offline",
+        );
+    };
+    let id = download.item_id.clone();
+    match &download.state {
+        DownloadState::Done => quiet(
+            Icon::Downloaded,
+            theme::TEXT,
+            Msg::ShowDownloads,
+            "Downloaded",
+        ),
+        DownloadState::Active => {
+            let percent = download.fraction().map_or(0.0, |f| f * 100.0);
+            ui::with_tip(
+                container(
+                    text(format!("{percent:.0} %"))
+                        .size(theme::T_LABEL)
+                        .font(theme::MONO)
+                        .color(theme::TEXT_2),
+                )
+                .center_x(29)
+                .center_y(29),
+                "Downloading",
+            )
+        }
+        DownloadState::Queued | DownloadState::Retrying { .. } => quiet(
+            Icon::Clock,
+            theme::TEXT_2,
+            Msg::ShowDownloads,
+            "Waiting to download",
+        ),
+        DownloadState::Paused => quiet(
+            Icon::Pause,
+            theme::TEXT_2,
+            Msg::RetryDownload(id),
+            "Download paused · continue",
+        ),
+        DownloadState::Failed(error) => quiet(
+            Icon::Download,
+            theme::BAD,
+            Msg::RetryDownload(id),
+            error.as_str(),
+        ),
+    }
+}
+
 /// The heart of the title page: outlined, or filled in Jellyfin red for a favorite.
 fn favorite_button(item: &LibraryItem) -> Element<'_, Msg> {
     let (glyph, tint, tip) = if item.favorite {
@@ -1280,6 +1458,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                     theme::ghost_button,
                 ),
                 favorite_button(item),
+                download_button(app, detail),
             ]
             .spacing(theme::S3)
             .align_y(Center),

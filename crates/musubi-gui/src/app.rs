@@ -16,7 +16,8 @@ use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, home, library, logo, mapping, profile, settings, setup, sync, theme, updates, video,
+    anilist, downloads, home, library, logo, mapping, profile, settings, setup, sync, theme,
+    updates, video,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -42,10 +43,12 @@ pub enum Page {
     Sync,
     Settings,
     Profile,
+    Downloads,
 }
 
-/// Reihenfolge der Tastenkürzel Ctrl+1 bis Ctrl+7.
-const NAVIGATION: [(Page, &str); 7] = [
+/// Order of the shortcuts Ctrl+1 to Ctrl+8. New pages go at the end, so the shortcuts
+/// people know stay the same.
+const NAVIGATION: [(Page, &str); 8] = [
     (Page::Home, "Home"),
     (Page::Library, "Library"),
     (Page::AniList, "AniList"),
@@ -53,13 +56,14 @@ const NAVIGATION: [(Page, &str); 7] = [
     (Page::Sync, "Sync"),
     (Page::Settings, "Settings"),
     (Page::Profile, "Profile"),
+    (Page::Downloads, "Downloads"),
 ];
 
 /// A group of the sidebar: name, cord colour and its pages.
 type RailGroup = (&'static str, Color, &'static [(Page, Icon)]);
 
-/// The sidebar in three groups, each with its cord colour.
-const RAIL: [RailGroup; 3] = [
+/// The sidebar in four groups, each with its cord colour.
+const RAIL: [RailGroup; 4] = [
     (
         "Watch",
         theme::WATCH,
@@ -70,6 +74,7 @@ const RAIL: [RailGroup; 3] = [
         theme::TRACK,
         &[(Page::AniList, Icon::List), (Page::Profile, Icon::Profile)],
     ),
+    ("Offline", theme::TEXT, &[(Page::Downloads, Icon::Download)]),
     (
         "Connect",
         theme::TEXT,
@@ -78,7 +83,7 @@ const RAIL: [RailGroup; 3] = [
 ];
 
 const SHORTCUTS: [(&str, &str); 12] = [
-    ("Ctrl+1 to 7", "Switch page"),
+    ("Ctrl+1 to 8", "Switch page"),
     ("Ctrl+B", "Show or hide the sidebar"),
     ("Ctrl+R", "Refresh"),
     (
@@ -116,6 +121,7 @@ pub enum Message {
     Sync(sync::Msg),
     Settings(settings::Msg),
     Profile(profile::Msg),
+    Downloads(downloads::Msg),
     Setup(setup::Msg),
     Update(updates::Msg),
     Video(video::Msg),
@@ -135,6 +141,7 @@ pub struct App {
     pub sync: sync::State,
     pub settings: settings::State,
     pub profile: profile::State,
+    pub downloads: downloads::State,
     pub setup: Option<setup::State>,
     pub updates: updates::State,
     pub video: video::State,
@@ -262,6 +269,7 @@ impl App {
             sync: sync::State::default(),
             settings: settings::State::new(&config),
             profile: profile::State::default(),
+            downloads: downloads::State::default(),
             updates: updates::State::default(),
             now: unix_now(),
             nav_generation: 0,
@@ -342,6 +350,7 @@ impl App {
             anilist::load(self, MediaKind::Anime),
             mapping::load(self),
             sync::load(self),
+            downloads::load(self),
             mapping::auto_match(self),
         ])
     }
@@ -388,8 +397,12 @@ impl App {
                 return Task::batch([home::load(self), library::reload_view(self)]);
             }
             CoreEvent::ListChanged(kind) => anilist::list_changed(self, kind),
-            // The Downloads page listens to these once it exists.
-            CoreEvent::DownloadsChanged | CoreEvent::DownloadProgress { .. } => {}
+            CoreEvent::DownloadsChanged => return downloads::load(self),
+            CoreEvent::DownloadProgress {
+                item_id,
+                received,
+                total,
+            } => downloads::progress(self, &item_id, received, total),
             CoreEvent::MappingsChanged => return mapping::load(self),
             CoreEvent::MatchProgress { done, total } => self.mapping.set_progress(done, total),
             CoreEvent::Notice { ok, message } => {
@@ -441,6 +454,7 @@ impl App {
             Page::Mapping => mapping::load(self),
             Page::Sync => sync::load(self),
             Page::Profile => profile::load(self),
+            Page::Downloads => downloads::load(self),
             Page::AniList | Page::Settings => Task::none(),
         }
     }
@@ -452,7 +466,7 @@ impl App {
             || self.anilist.close_modal()
             || self.mapping.close_modal()
         {
-        } else if self.page == Page::Home || self.page == Page::Library {
+        } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
             self.close_detail();
         }
     }
@@ -519,6 +533,7 @@ impl App {
             Message::Sync(msg) => return sync::update(self, msg),
             Message::Settings(msg) => return settings::update(self, msg),
             Message::Profile(msg) => return profile::update(self, msg),
+            Message::Downloads(msg) => return downloads::update(self, msg),
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
             Message::Video(msg) => return video::update(self, msg),
@@ -765,7 +780,7 @@ impl App {
 
     fn page_content(&self) -> Element<'_, Message> {
         match self.page {
-            Page::Home | Page::Library | Page::AniList if self.shows_detail() => {
+            Page::Home | Page::Library | Page::AniList | Page::Downloads if self.shows_detail() => {
                 library::detail_view(self)
             }
             Page::Home => home::view(self),
@@ -775,6 +790,7 @@ impl App {
             Page::Sync => sync::view(self),
             Page::Settings => settings::view(self),
             Page::Profile => profile::view(self),
+            Page::Downloads => downloads::view(self),
         }
     }
 
@@ -1014,7 +1030,9 @@ mod tests {
         assert!(press(Key::Character("0".into()), keyboard::Modifiers::CTRL).is_none());
         let seven = press(Key::Character("7".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(seven, Some(Message::Navigate(Page::Profile))));
-        assert!(press(Key::Character("8".into()), keyboard::Modifiers::CTRL).is_none());
+        let eight = press(Key::Character("8".into()), keyboard::Modifiers::CTRL);
+        assert!(matches!(eight, Some(Message::Navigate(Page::Downloads))));
+        assert!(press(Key::Character("9".into()), keyboard::Modifiers::CTRL).is_none());
         assert!(press(Key::Character("2".into()), keyboard::Modifiers::empty()).is_none());
     }
 }

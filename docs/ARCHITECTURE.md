@@ -9,7 +9,7 @@
                      (Iced, Elm architecture)
                               │
                          musubi-core
-        facade · matching · sync rules · outbox · playback
+  facade · matching · sync rules · outbox · playback · downloads
           │             │              │             │
    musubi-jellyfin  musubi-anilist  musubi-player  musubi-store
     REST client     GraphQL, OAuth,  PlayerBackend  config, secrets,
@@ -132,6 +132,19 @@ Every AniList write first lands in the SQLite table `outbox`, and the UI updates
 
 The rate limiter starts at the measured limit of 30 requests per minute, adopts `X-RateLimit-Limit` from every response and honors `Retry-After`.
 
+### Downloads
+
+`musubi-core/src/downloads.rs` runs offline downloads of the user's own Jellyfin titles; the GUI only queues, pauses, removes and lists them.
+
+- **One at a time.** A worker takes the oldest download that is due, like the outbox worker it holds the core only weakly. A download that was running when Musubi quit is queued again at start.
+- **Original files.** `Items/{id}/Download` sends the file as it is on the server, with its embedded tracks; external subtitles are saved next to it. A 403 means the account may not download, and is reported as that.
+- **Partial files.** Bytes go to `<file>.part`. Only a file of the size Jellyfin announced is renamed to its final name, so a finished name always means a complete file. A resume sends `Range` with `If-Range`, so the server only continues the same version and sends the whole file again when it changed.
+- **Checksums.** The SHA-256 is computed while downloading, over the bytes already there first when resuming, and stored. *Check the file* reads the file again and compares.
+- **Space.** Before each file the rest of it must fit with 2 GB left free on the drive, and within the user's limit.
+- **Errors.** Network and server errors retry with a wait that doubles up to an hour. Disabled downloads, a missing file, a full or read-only drive and the limit wait for the user, with a message that says what to do.
+- **Pause and remove** reach the running attempt as a signal around the whole attempt, so they act at once in every phase; the worker cleans up after itself. A lock keeps a pause and the worker starting the same download from overwriting each other.
+- **Folders.** A download keeps the full path it was given, so changing the folder only affects new downloads. The folder dialog comes from the desktop portal through `rfd`.
+
 ### Updates
 
 `musubi-core/src/updates.rs` holds the whole update flow; the GUI only calls `check_for_update` once at startup and `install_update` when the button is pressed.
@@ -157,7 +170,7 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 - The server decides whether to transcode. There are no custom profiles, only `max_bitrate`.
 
 ### Sync and AniList
-- There are no offline downloads. Without a server, only AniList management works, from the cache.
+- Downloaded files still play through the server; without one, only AniList management works, from the cache.
 - AniList to Jellyfin sync is manual only.
 - AniList tokens must be renewed yearly.
 - AniDB and TVDB provider IDs are not used, because AniList offers no lookup for them.

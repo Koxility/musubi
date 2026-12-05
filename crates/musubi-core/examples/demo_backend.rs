@@ -403,6 +403,29 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
         .respond_with(image_response)
         .mount(&server)
         .await;
+    // Downloads: the video if one was given, else filler bytes. The delay keeps a download
+    // in the queue long enough to see it there.
+    let file = match &video {
+        Some(video) => std::fs::read(video).expect("video file is readable"),
+        None => vec![0u8; 25_000_000],
+    };
+    Mock::given(method("GET"))
+        .and(path_regex("^/Items/[^/]+/PlaybackInfo$"))
+        .respond_with(ok(json!({"MediaSources": [{
+            "Id": "ms", "Size": file.len(), "Container": "mkv", "MediaStreams": []
+        }]})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/Items/[^/]+/Download$"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"demo\"")
+                .set_delay(std::time::Duration::from_secs(4))
+                .set_body_bytes(file),
+        )
+        .mount(&server)
+        .await;
     Mock::given(method("POST")).and(path_regex("^/Items/[^/]+/PlaybackInfo$"))
         .respond_with(ok(json!({"PlaySessionId": "ps", "MediaSources": [{"Id": "ms", "SupportsDirectStream": true}]})))
         .mount(&server).await;
