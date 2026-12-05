@@ -22,7 +22,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 **Watch** — everything around Jellyfin, marked red in the app.
 
 - A home screen with what to continue, what is next up and what was added recently.
-- Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes.
+- Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
 
 **Track** — everything around AniList, marked teal.
@@ -143,7 +143,7 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | Page | What it is for |
 |---|---|
 | **Home** | The episode to continue, then rows for continue watching, next up and recently added |
-| **Library** | Browse, search and filter your Jellyfin library; open a title for its seasons, episodes and AniList entry |
+| **Library** | Browse, search and filter your Jellyfin library and your favorites; open a title for its seasons, episodes and AniList entry |
 | **AniList** | Airing titles, everything in progress, and your anime and manga lists with editing and `+1` |
 | **Profile** | Your AniList statistics for anime and manga |
 | **Mapping** | Check and change which AniList entry each season belongs to |

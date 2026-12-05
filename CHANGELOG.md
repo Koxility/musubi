@@ -7,6 +7,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 ### Added
 
 - **Favorites on title pages.** A heart next to *Mark as watched* adds a series or movie to your Jellyfin favorites or removes it. It is filled red while the title is a favorite, the same favorites Jellyfin's own apps show.
+- **Favorites in the Library.** A *Favorites* tab after your libraries lists the series and movies you marked with the heart, from every library. Search, filters, sorting and the grid or list view work there as well.
 
 ### Changed
 

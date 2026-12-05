@@ -136,6 +136,8 @@ pub struct LibraryQuery {
     pub status: Option<String>,
     pub kind: Option<ItemKind>,
     pub unplayed_only: bool,
+    /// Only titles the user marked as a favorite in Jellyfin.
+    pub favorites_only: bool,
     pub sort: LibrarySort,
     pub start: u32,
     pub limit: Option<u32>,

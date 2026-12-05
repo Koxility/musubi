@@ -360,8 +360,15 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
         .await;
     Mock::given(method("GET"))
         .and(path("/Items"))
-        .respond_with(move |_: &Request| {
-            let items = shows();
+        .respond_with(move |request: &Request| {
+            let favorites_only = request
+                .url
+                .query_pairs()
+                .any(|(key, value)| key == "isFavorite" && value == "true");
+            let items: Vec<Value> = shows()
+                .into_iter()
+                .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
+                .collect();
             ok(json!({"TotalRecordCount": items.len(), "Items": items}))
         })
         .mount(&server)

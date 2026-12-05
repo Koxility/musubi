@@ -44,6 +44,7 @@ const ALL_GENRES: &str = "All genres";
 const ALL_YEARS: &str = "All years";
 const ALL_STATUSES: &str = "All statuses";
 const ALL_TYPES: &str = "All types";
+const FAVORITES: &str = "Favorites";
 const SORTS: [&str; 4] = ["Name", "Year", "Date added", "Rating"];
 const TYPES: [&str; 3] = [ALL_TYPES, "Series", "Movies"];
 const STATUSES: [&str; 3] = [ALL_STATUSES, "Continuing", "Ended"];
@@ -75,6 +76,8 @@ pub struct State {
     kind: String,
     sort: String,
     unplayed: bool,
+    /// The Favorites tab is open: Jellyfin favorites from every library.
+    favorites: bool,
     generation: u64,
     applied: u64,
     pub detail: Option<Detail>,
@@ -96,6 +99,7 @@ impl Default for State {
             kind: ALL_TYPES.to_owned(),
             sort: SORTS[0].to_owned(),
             unplayed: false,
+            favorites: false,
             generation: 0,
             applied: 0,
             detail: None,
@@ -113,6 +117,8 @@ pub enum Filter {
     Kind(String),
     Sort(String),
     Unplayed(bool),
+    /// Opens the Favorites tab; picking a library closes it again.
+    Favorites,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +151,36 @@ pub enum Msg {
 }
 
 impl State {
+    fn apply(&mut self, filter: Filter) {
+        match filter {
+            Filter::Library(v) => {
+                self.library = v;
+                self.favorites = false;
+            }
+            Filter::Favorites => {
+                self.library = ALL_LIBRARIES.to_owned();
+                self.favorites = true;
+            }
+            Filter::Genre(v) => self.genre = v,
+            Filter::Year(v) => self.year = v,
+            Filter::Status(v) => self.status = v,
+            Filter::Kind(v) => self.kind = v,
+            Filter::Sort(v) => self.sort = v,
+            Filter::Unplayed(v) => self.unplayed = v,
+        }
+    }
+
+    /// Whether a search or filter hides titles, beyond the library or Favorites tab.
+    fn narrowed(&self) -> bool {
+        let query = LibraryQuery {
+            library_id: None,
+            favorites_only: false,
+            sort: LibrarySort::default(),
+            ..self.query()
+        };
+        query != LibraryQuery::default()
+    }
+
     fn query(&self) -> LibraryQuery {
         LibraryQuery {
             library_id: self
@@ -165,6 +201,7 @@ impl State {
                 _ => None,
             },
             unplayed_only: self.unplayed,
+            favorites_only: self.favorites,
             sort: match self.sort.as_str() {
                 "Year" => LibrarySort::Year,
                 "Date added" => LibrarySort::DateAdded,
@@ -274,16 +311,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::SearchChanged(value) => app.library.search = value,
         Msg::Search => return load(app),
         Msg::Filter(filter) => {
-            let state = &mut app.library;
-            match filter {
-                Filter::Library(v) => state.library = v,
-                Filter::Genre(v) => state.genre = v,
-                Filter::Year(v) => state.year = v,
-                Filter::Status(v) => state.status = v,
-                Filter::Kind(v) => state.kind = v,
-                Filter::Sort(v) => state.sort = v,
-                Filter::Unplayed(v) => state.unplayed = v,
-            }
+            app.library.apply(filter);
             return load(app);
         }
         Msg::View(view) => {
@@ -496,17 +524,27 @@ fn toolbar(state: &State, shown: usize) -> Element<'_, Msg> {
     ]
     .spacing(theme::S3)
     .align_y(Bottom);
-    // A few libraries show as tabs, many only fit a pick list.
+    let favorites = (
+        FAVORITES.to_owned(),
+        state.favorites,
+        Msg::Filter(Filter::Favorites),
+    );
+    // A few libraries show as tabs, many only fit a pick list. Favorites stays a tab after
+    // them either way.
     let library: Element<'_, Msg> = if libraries.len() <= 6 {
-        ui::tabs(
-            libraries.into_iter().map(|name| {
-                let active = name == state.library;
-                (name.clone(), active, Msg::Filter(Filter::Library(name)))
-            }),
-            theme::WATCH,
-        )
+        let tabs = libraries.into_iter().map(|name| {
+            let active = name == state.library && !state.favorites;
+            (name.clone(), active, Msg::Filter(Filter::Library(name)))
+        });
+        ui::tabs(tabs.chain([favorites]), theme::WATCH)
     } else {
-        choice(libraries, &state.library, Filter::Library)
+        row![
+            choice(libraries, &state.library, Filter::Library),
+            ui::tabs([favorites], theme::WATCH),
+        ]
+        .spacing(theme::S5)
+        .align_y(Center)
+        .into()
     };
     let filters = row![
         row![
@@ -740,17 +778,23 @@ fn visible(app: &App) -> Vec<&LibraryRow> {
 
 fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
     if rows.is_empty() {
-        return if app.auth.jellyfin_user.is_some() {
-            ui::empty_state(
-                Icon::Search,
-                "No titles match",
-                "Change the search or clear a filter to see more of your library.",
-            )
-        } else {
+        return if app.auth.jellyfin_user.is_none() {
             ui::empty_state(
                 Icon::Library,
                 "No Jellyfin server yet",
                 "Log in to Jellyfin in Settings to browse your library.",
+            )
+        } else if app.library.favorites && !app.library.narrowed() {
+            ui::empty_state(
+                Icon::Heart,
+                "No favorites yet",
+                "Use the heart on a title page to add a series or movie here.",
+            )
+        } else {
+            ui::empty_state(
+                Icon::Search,
+                "No titles match",
+                "Change the search or clear a filter to see more of your library.",
             )
         };
     }
@@ -1315,5 +1359,33 @@ mod tests {
         assert_eq!(query.years, vec![2023]);
         assert_eq!(query.kind, Some(ItemKind::Movie));
         assert_eq!(query.sort, LibrarySort::DateAdded);
+    }
+
+    #[test]
+    fn favorites_span_all_libraries_and_a_library_tab_closes_them() {
+        let mut state = State {
+            libraries: vec![Library {
+                id: "lib-anime".into(),
+                name: "Anime".into(),
+                collection_type: None,
+            }],
+            library: "Anime".into(),
+            ..State::default()
+        };
+        state.apply(Filter::Favorites);
+        let query = state.query();
+        assert!(query.favorites_only);
+        assert_eq!(query.library_id, None, "favorites come from every library");
+        assert!(!state.narrowed(), "the tab alone hides nothing");
+
+        state.apply(Filter::Sort("Year".into()));
+        assert!(!state.narrowed(), "sorting hides nothing either");
+        state.apply(Filter::Unplayed(true));
+        assert!(state.narrowed());
+
+        state.apply(Filter::Library("Anime".into()));
+        let query = state.query();
+        assert!(!query.favorites_only);
+        assert_eq!(query.library_id.as_deref(), Some("lib-anime"));
     }
 }

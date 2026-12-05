@@ -355,6 +355,9 @@ impl Client {
         if query.unplayed_only {
             params.push(("filters", "IsUnplayed".to_owned()));
         }
+        if query.favorites_only {
+            params.push(("isFavorite", "true".to_owned()));
+        }
         params
     }
 
@@ -728,7 +731,21 @@ pub(crate) fn provider_map(
 
 #[cfg(test)]
 mod tests {
-    use super::with_scheme;
+    use super::{Client, LibraryQuery, with_scheme};
+
+    #[test]
+    fn favorites_only_asks_for_the_favorite_flag() {
+        let has_flag = |query: &LibraryQuery| {
+            Client::items_params("u1", query)
+                .iter()
+                .any(|(key, value)| *key == "isFavorite" && value == "true")
+        };
+        assert!(!has_flag(&LibraryQuery::default()));
+        assert!(has_flag(&LibraryQuery {
+            favorites_only: true,
+            ..LibraryQuery::default()
+        }));
+    }
 
     #[test]
     fn local_addresses_get_http() {
