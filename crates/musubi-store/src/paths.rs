@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -11,6 +11,8 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub state_dir: PathBuf,
+    /// Default folder for offline downloads. Created only when the first download starts.
+    pub downloads_dir: PathBuf,
 }
 
 impl Paths {
@@ -22,11 +24,20 @@ impl Paths {
             .state_dir()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| dirs.data_local_dir().join("state"));
+        // The XDG videos folder, which may carry a translated name, else `~/Videos`.
+        let videos = UserDirs::new().and_then(|user| {
+            user.video_dir()
+                .map(Path::to_path_buf)
+                .or_else(|| Some(user.home_dir().join("Videos")))
+        });
         let paths = Self {
             config_dir: dirs.config_dir().to_path_buf(),
             data_dir: dirs.data_dir().to_path_buf(),
             cache_dir: dirs.cache_dir().to_path_buf(),
             state_dir,
+            downloads_dir: videos
+                .unwrap_or_else(|| dirs.data_dir().join("downloads"))
+                .join("Musubi"),
         };
         paths.ensure()?;
         Ok(paths)
@@ -39,6 +50,7 @@ impl Paths {
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
             state_dir: root.join("state"),
+            downloads_dir: root.join("videos").join("Musubi"),
         };
         paths.ensure()?;
         Ok(paths)

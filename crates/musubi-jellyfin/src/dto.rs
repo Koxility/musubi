@@ -40,6 +40,7 @@ pub struct UserDataDto {
     pub played: bool,
     pub unplayed_item_count: Option<u32>,
     pub playback_position_ticks: u64,
+    pub is_favorite: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -101,6 +102,7 @@ impl ItemDto {
             played: user.played,
             unplayed_count: user.unplayed_item_count,
             position_secs: ticks_to_secs(user.playback_position_ticks),
+            favorite: user.is_favorite,
         })
     }
 
@@ -183,6 +185,8 @@ pub struct MediaSourceDto {
     pub id: String,
     #[serde(rename = "ETag")]
     pub e_tag: Option<String>,
+    pub size: Option<u64>,
+    pub container: Option<String>,
     pub supports_direct_play: bool,
     pub supports_direct_stream: bool,
     pub transcoding_url: Option<String>,

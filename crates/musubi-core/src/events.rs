@@ -19,6 +19,14 @@ pub enum CoreEvent {
     Playback(PlaybackState),
     PlaybackEnded,
     LibraryChanged,
+    /// A download was added, changed state or was removed.
+    DownloadsChanged,
+    /// Bytes arrived for the running download. Sent a few times a second at most.
+    DownloadProgress {
+        item_id: String,
+        received: u64,
+        total: Option<u64>,
+    },
     ListChanged(MediaKind),
     MappingsChanged,
     /// Fortschritt der automatischen Zuordnung.

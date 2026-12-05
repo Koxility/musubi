@@ -24,6 +24,15 @@ pub enum Icon {
     Check,
     CheckCircle,
     Star,
+    /// Outline: not a favorite.
+    Heart,
+    /// Filled: a favorite.
+    HeartFilled,
+    /// Fetch for offline viewing.
+    Download,
+    /// Kept on this computer.
+    Downloaded,
+    Folder,
     Home,
     Library,
     List,
@@ -48,7 +57,7 @@ pub enum Icon {
     Menu,
 }
 
-const ALL: [Icon; 40] = [
+const ALL: [Icon; 45] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipPrevious,
@@ -67,6 +76,11 @@ const ALL: [Icon; 40] = [
     Icon::Check,
     Icon::CheckCircle,
     Icon::Star,
+    Icon::Heart,
+    Icon::HeartFilled,
+    Icon::Download,
+    Icon::Downloaded,
+    Icon::Folder,
     Icon::Home,
     Icon::Library,
     Icon::List,
@@ -90,6 +104,10 @@ const ALL: [Icon; 40] = [
     Icon::More,
     Icon::Menu,
 ];
+
+/// Heart for Jellyfin favorites, drawn as an outline or filled.
+const HEART: &str =
+    "M12 19.6s-7.6-4.5-7.6-10a4.3 4.3 0 0 1 7.6-2.8 4.3 4.3 0 0 1 7.6 2.8c0 5.5-7.6 10-7.6 10z";
 
 /// Filled shapes.
 const FILL: &str = r##"fill="#fff""##;
@@ -163,6 +181,13 @@ impl Icon {
             ),
             Self::Star => fill(
                 "M12 3.3l2.7 5.5 6 .9-4.35 4.25 1.03 6L12 17.1l-5.38 2.85 1.03-6L3.3 9.7l6-.9z",
+            ),
+            Self::Heart => stroke(HEART),
+            Self::HeartFilled => fill(HEART),
+            Self::Download => stroke("M12 4.5v10M7.5 10.5 12 15l4.5-4.5M5 19.5h14"),
+            Self::Downloaded => stroke("M7.5 10.8l3.2 3.2 6-6.5M5 19.5h14"),
+            Self::Folder => stroke(
+                "M3.5 7.2c0-.9.8-1.7 1.7-1.7h4l2 2.2h7.6c.9 0 1.7.8 1.7 1.7v8.4c0 .9-.8 1.7-1.7 1.7H5.2c-.9 0-1.7-.8-1.7-1.7z",
             ),
             Self::Home => {
                 stroke("M4 11l8-7 8 7M6 9.5V19a1 1 0 0 0 1 1h3.5v-5.5h3V20H17a1 1 0 0 0 1-1V9.5")

@@ -1,6 +1,6 @@
 //! Nicht geheime Einstellungen aus `config.toml`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -26,6 +26,17 @@ pub struct Config {
     pub player: PlayerConfig,
     pub secrets: SecretsConfig,
     pub ui: UiConfig,
+    pub downloads: DownloadsConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadsConfig {
+    /// Folder for new downloads. Without a value, `Musubi` in the user's videos folder.
+    /// Downloads made before a change stay where they are.
+    pub folder: Option<PathBuf>,
+    /// Most bytes all downloads together may take. Without a value only free space limits.
+    pub limit_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

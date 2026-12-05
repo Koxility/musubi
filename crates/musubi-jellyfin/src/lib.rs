@@ -38,6 +38,12 @@ pub enum Error {
     Transport(#[from] reqwest::Error),
     #[error("invalid server URL: {0}")]
     InvalidUrl(String),
+    /// The server refuses downloads for this account (HTTP 403 on a download).
+    #[error(
+        "Downloading is not allowed for your Jellyfin account. An administrator can allow it \
+         under Users → your user → Allow media downloading."
+    )]
+    DownloadNotAllowed,
     #[error("{0}")]
     Other(String),
 }
@@ -82,6 +88,55 @@ pub struct ExternalSubtitle {
     pub url: SecretString,
     pub title: Option<String>,
     pub language: Option<String>,
+    /// File extension of the subtitle format, e.g. `ass` or `srt`.
+    pub format: String,
+}
+
+/// What a download needs to know about a movie's or episode's file before it starts.
+#[derive(Debug, Clone)]
+pub struct MediaFile {
+    /// Size in bytes, if the server knows it.
+    pub size: Option<u64>,
+    /// Container format as Jellyfin names it, e.g. `mkv` or `mp4`.
+    pub container: Option<String>,
+    pub subtitles: Vec<ExternalSubtitle>,
+}
+
+/// The body of a download as it arrives. Dropping it closes the connection.
+pub struct DownloadBody {
+    response: Response,
+    /// Byte the body starts at: the requested one when the server resumed, 0 when it sends
+    /// the whole file again.
+    pub start: u64,
+    /// Size of the whole file, if the server said.
+    pub total: Option<u64>,
+    /// `ETag` or `Last-Modified` of the file. Passed back on the next resume, so the server
+    /// only continues the same version.
+    pub validator: Option<String>,
+}
+
+impl std::fmt::Debug for DownloadBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DownloadBody")
+            .field("start", &self.start)
+            .field("total", &self.total)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DownloadBody {
+    /// The next piece of the file, `None` at the end.
+    pub async fn chunk(&mut self) -> Result<Option<impl AsRef<[u8]> + Send + use<>>> {
+        Ok(self.response.chunk().await?)
+    }
+}
+
+/// Reads `bytes <start>-<end>/<total>` from a `Content-Range` header.
+fn content_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let range = value.trim().strip_prefix("bytes ")?;
+    let (span, total) = range.split_once('/')?;
+    let start = span.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, total.trim().parse().ok()))
 }
 
 /// Alles, was zum Abspielen und Melden einer Episode nötig ist.
@@ -106,6 +161,8 @@ pub struct ProgressReport<'a> {
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    /// For downloads, which may take hours: no limit on the whole request, only on silence.
+    transfer: reqwest::Client,
     base: String,
     identity: Identity,
     token: Option<SecretString>,
@@ -168,8 +225,14 @@ impl Client {
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
+        let transfer = reqwest::Client::builder()
+            .user_agent(format!("Musubi/{}", identity.version))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .read_timeout(std::time::Duration::from_secs(60))
+            .build()?;
         Ok(Self {
             http,
+            transfer,
             base: parsed.as_str().trim_end_matches('/').to_owned(),
             identity,
             token: None,
@@ -355,6 +418,9 @@ impl Client {
         if query.unplayed_only {
             params.push(("filters", "IsUnplayed".to_owned()));
         }
+        if query.favorites_only {
+            params.push(("isFavorite", "true".to_owned()));
+        }
         params
     }
 
@@ -458,6 +524,42 @@ impl Client {
         let method = if played { Method::POST } else { Method::DELETE };
         Self::send(
             self.request(method, &format!("UserPlayedItems/{item_id}"))
+                .query(&[("userId", user_id)]),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Sets where the user stopped in an item and whether it counts as watched, e.g. after
+    /// watching a downloaded file offline.
+    pub async fn set_user_data(
+        &self,
+        user_id: &str,
+        item_id: &str,
+        position_secs: u64,
+        played: bool,
+    ) -> Result<()> {
+        Self::send(
+            self.request(Method::POST, &format!("UserItems/{item_id}/UserData"))
+                .query(&[("userId", user_id)])
+                .json(&json!({
+                    "PlaybackPositionTicks": position_secs * TICKS_PER_SECOND,
+                    "Played": played,
+                })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Adds the item to the user's Jellyfin favorites or removes it.
+    pub async fn set_favorite(&self, user_id: &str, item_id: &str, favorite: bool) -> Result<()> {
+        let method = if favorite {
+            Method::POST
+        } else {
+            Method::DELETE
+        };
+        Self::send(
+            self.request(method, &format!("UserFavoriteItems/{item_id}"))
                 .query(&[("userId", user_id)]),
         )
         .await?;
@@ -631,34 +733,7 @@ impl Client {
             ));
         };
 
-        let subtitles = source
-            .media_streams
-            .iter()
-            .filter(|s| s.stream_type.as_deref() == Some("Subtitle"))
-            .filter(|s| s.is_external || s.delivery_method.as_deref() == Some("External"))
-            .filter_map(|s| {
-                let url = match &s.delivery_url {
-                    Some(path) if path.starts_with("http") => path.clone(),
-                    Some(path) => self.url(path),
-                    None => {
-                        let format = match s.codec.as_deref()? {
-                            "subrip" => "srt",
-                            other => other,
-                        };
-                        self.url(&format!(
-                            "Videos/{item_id}/{}/Subtitles/{}/Stream.{format}",
-                            source.id, s.index
-                        ))
-                    }
-                };
-                Some(ExternalSubtitle {
-                    url: SecretString::from(url),
-                    title: s.display_title.clone().or_else(|| s.title.clone()),
-                    language: s.language.clone(),
-                })
-            })
-            .collect();
-
+        let subtitles = self.external_subtitles(item_id, &source);
         Ok(PlaybackTarget {
             item_id: item_id.to_owned(),
             media_source_id: source.id,
@@ -667,6 +742,139 @@ impl Client {
             url: SecretString::from(url),
             subtitles,
         })
+    }
+
+    /// Subtitle files that sit next to the video instead of inside it.
+    fn external_subtitles(&self, item_id: &str, source: &MediaSourceDto) -> Vec<ExternalSubtitle> {
+        source
+            .media_streams
+            .iter()
+            .filter(|s| s.stream_type.as_deref() == Some("Subtitle"))
+            .filter(|s| s.is_external || s.delivery_method.as_deref() == Some("External"))
+            .filter_map(|s| {
+                let format = match s.codec.as_deref()? {
+                    "subrip" => "srt",
+                    other => other,
+                };
+                let url = match &s.delivery_url {
+                    Some(path) if path.starts_with("http") => path.clone(),
+                    Some(path) => self.url(path),
+                    None => self.url(&format!(
+                        "Videos/{item_id}/{}/Subtitles/{}/Stream.{format}",
+                        source.id, s.index
+                    )),
+                };
+                Some(ExternalSubtitle {
+                    url: SecretString::from(url),
+                    title: s.display_title.clone().or_else(|| s.title.clone()),
+                    language: s.language.clone(),
+                    format: format.to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    // Downloads --------------------------------------------------------------------------
+
+    /// Size, container and external subtitles of a movie's or episode's file.
+    pub async fn media_file(&self, user_id: &str, item_id: &str) -> Result<MediaFile> {
+        let info: PlaybackInfoDto = self
+            .get_json(
+                &format!("Items/{item_id}/PlaybackInfo"),
+                &[("userId", user_id.to_owned())],
+            )
+            .await?;
+        let source = info
+            .media_sources
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Other("item has no media file".to_owned()))?;
+        Ok(MediaFile {
+            size: source.size,
+            container: source.container.clone(),
+            subtitles: self.external_subtitles(item_id, &source),
+        })
+    }
+
+    /// Starts downloading the original file, from byte `from` on. With a `validator` from
+    /// an earlier attempt the server only continues if the file is still the same version;
+    /// otherwise it sends the whole file and [`DownloadBody::start`] is 0.
+    pub async fn download(
+        &self,
+        item_id: &str,
+        from: u64,
+        validator: Option<&str>,
+    ) -> Result<DownloadBody> {
+        let mut request = self
+            .transfer
+            .get(self.url(&format!("Items/{item_id}/Download")))
+            .header(header::AUTHORIZATION, self.auth_value());
+        if from > 0 {
+            request = request.header(header::RANGE, format!("bytes={from}-"));
+            if let Some(validator) = validator {
+                request = request.header(header::IF_RANGE, validator);
+            }
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        if status == StatusCode::FORBIDDEN {
+            return Err(Error::DownloadNotAllowed);
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(Error::Unauthorized);
+        }
+        if !status.is_success() {
+            let message = response.text().await.unwrap_or_default();
+            return Err(Error::Http {
+                status: status.as_u16(),
+                message: truncate(&message),
+            });
+        }
+        let headers = response.headers();
+        let text = |name: header::HeaderName| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let validator = text(header::ETAG).or_else(|| text(header::LAST_MODIFIED));
+        let (start, total) = if status == StatusCode::PARTIAL_CONTENT {
+            let (start, total) = text(header::CONTENT_RANGE)
+                .as_deref()
+                .and_then(content_range)
+                .ok_or_else(|| Error::Other("server resumed without a valid range".to_owned()))?;
+            if start != from {
+                return Err(Error::Other(format!(
+                    "server resumed at byte {start} instead of {from}"
+                )));
+            }
+            (start, total)
+        } else {
+            (0, response.content_length())
+        };
+        Ok(DownloadBody {
+            response,
+            start,
+            total,
+            validator,
+        })
+    }
+
+    /// The bytes of an external subtitle file. Only files on this server are fetched, so the
+    /// token never goes to another host.
+    pub async fn subtitle_file(&self, subtitle: &ExternalSubtitle) -> Result<Vec<u8>> {
+        let url = subtitle.url.expose_secret();
+        if !url.starts_with(&format!("{}/", self.base)) {
+            return Err(Error::Other(
+                "subtitle file is not on the Jellyfin server".to_owned(),
+            ));
+        }
+        let request = self
+            .transfer
+            .get(url)
+            .header(header::AUTHORIZATION, self.auth_value());
+        let response = Self::send(request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     fn report_body(report: ProgressReport<'_>) -> serde_json::Value {
@@ -713,7 +921,21 @@ pub(crate) fn provider_map(
 
 #[cfg(test)]
 mod tests {
-    use super::with_scheme;
+    use super::{Client, LibraryQuery, with_scheme};
+
+    #[test]
+    fn favorites_only_asks_for_the_favorite_flag() {
+        let has_flag = |query: &LibraryQuery| {
+            Client::items_params("u1", query)
+                .iter()
+                .any(|(key, value)| *key == "isFavorite" && value == "true")
+        };
+        assert!(!has_flag(&LibraryQuery::default()));
+        assert!(has_flag(&LibraryQuery {
+            favorites_only: true,
+            ..LibraryQuery::default()
+        }));
+    }
 
     #[test]
     fn local_addresses_get_http() {

@@ -317,3 +317,184 @@ async fn seasons_carry_their_own_provider_ids() {
     assert_eq!(seasons[0].year, Some(2019));
     assert!(seasons[1].provider_ids.is_empty());
 }
+
+// Downloads -------------------------------------------------------------------------------
+
+async fn read_all(mut body: musubi_jellyfin::DownloadBody) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.chunk().await.unwrap() {
+        bytes.extend_from_slice(chunk.as_ref());
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn media_file_tells_size_container_and_external_subtitles() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/PlaybackInfo"))
+        .and(query_param("userId", "u1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "MediaSources": [{
+                "Id": "ms1", "Size": 1234, "Container": "mkv",
+                "MediaStreams": [
+                    {"Type": "Subtitle", "Index": 2, "Codec": "subrip", "Language": "eng", "IsExternal": true},
+                    {"Type": "Subtitle", "Index": 3, "Codec": "ass"}
+                ]
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let file = client(&server).media_file("u1", "i1").await.unwrap();
+
+    assert_eq!(file.size, Some(1234));
+    assert_eq!(file.container.as_deref(), Some("mkv"));
+    assert_eq!(
+        file.subtitles.len(),
+        1,
+        "embedded subtitles come with the video"
+    );
+    let subtitle = &file.subtitles[0];
+    assert_eq!(subtitle.format, "srt");
+    assert_eq!(
+        subtitle.url.expose_secret(),
+        &format!("{}/Videos/i1/ms1/Subtitles/2/Stream.srt", server.uri())
+    );
+}
+
+#[tokio::test]
+async fn a_fresh_download_gets_the_whole_file_and_its_version() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/Download"))
+        .and(header_regex("authorization", r#"Token="tok""#))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"0123456789".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let body = client(&server).download("i1", 0, None).await.unwrap();
+
+    assert_eq!((body.start, body.total), (0, Some(10)));
+    assert_eq!(body.validator.as_deref(), Some("\"v1\""));
+    assert_eq!(read_all(body).await, b"0123456789");
+    let request = &server.received_requests().await.unwrap()[0];
+    assert!(request.headers.get("range").is_none());
+}
+
+#[tokio::test]
+async fn a_resume_asks_for_the_rest_of_the_same_version() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/Download"))
+        .and(wiremock::matchers::header("range", "bytes=4-"))
+        .and(wiremock::matchers::header("if-range", "\"v1\""))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 4-9/10")
+                .insert_header("ETag", "\"v1\"")
+                .set_body_bytes(b"456789".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let body = client(&server)
+        .download("i1", 4, Some("\"v1\""))
+        .await
+        .unwrap();
+
+    assert_eq!((body.start, body.total), (4, Some(10)));
+    assert_eq!(read_all(body).await, b"456789");
+}
+
+#[tokio::test]
+async fn a_changed_file_starts_over() {
+    let server = MockServer::start().await;
+    // The file has a new version, so the server ignores the range and sends it all.
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/Download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v2\"")
+                .set_body_bytes(b"abcdef".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let body = client(&server)
+        .download("i1", 4, Some("\"v1\""))
+        .await
+        .unwrap();
+
+    assert_eq!(body.start, 0);
+    assert_eq!(body.validator.as_deref(), Some("\"v2\""));
+}
+
+#[tokio::test]
+async fn a_resume_at_the_wrong_byte_is_refused() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/Download"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 0-9/10")
+                .set_body_bytes(b"0123456789".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client(&server).download("i1", 4, None).await.unwrap_err();
+
+    assert!(error.to_string().contains("byte 0"), "{error}");
+}
+
+#[tokio::test]
+async fn a_forbidden_download_says_downloads_are_disabled_not_that_the_login_failed() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items/i1/Download"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/Items/gone/Download"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let client = client(&server);
+    let error = client.download("i1", 0, None).await.unwrap_err();
+    assert!(matches!(error, Error::DownloadNotAllowed), "{error}");
+    assert!(error.to_string().contains("Allow media downloading"));
+    let error = client.download("gone", 0, None).await.unwrap_err();
+    assert!(matches!(error, Error::Http { status: 404, .. }), "{error}");
+}
+
+#[tokio::test]
+async fn subtitles_are_only_fetched_from_the_server_itself() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Videos/i1/ms1/Subtitles/2/Stream.srt"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"1\n00:00".to_vec()))
+        .mount(&server)
+        .await;
+    let subtitle = |url: String| musubi_jellyfin::ExternalSubtitle {
+        url: SecretString::from(url),
+        title: None,
+        language: None,
+        format: "srt".into(),
+    };
+
+    let client = client(&server);
+    let own = subtitle(format!(
+        "{}/Videos/i1/ms1/Subtitles/2/Stream.srt",
+        server.uri()
+    ));
+    assert_eq!(client.subtitle_file(&own).await.unwrap(), b"1\n00:00");
+    let foreign = subtitle("https://elsewhere.example/sub.srt".into());
+    assert!(client.subtitle_file(&foreign).await.is_err());
+}

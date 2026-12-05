@@ -2,6 +2,7 @@
 
 mod anilist_ops;
 mod auth;
+mod downloads;
 mod error;
 mod events;
 mod images;
@@ -9,12 +10,14 @@ mod inner;
 mod library;
 mod mapping_ops;
 pub mod matching;
+mod offline;
 mod outbox;
 mod playback;
 pub mod sync;
 mod sync_ops;
 mod updates;
 
+pub use downloads::{DownloadStorage, RESERVE_BYTES};
 pub use error::{CoreError, Result, Service};
 pub use events::{CoreEvent, PlaybackState};
 pub use inner::{AuthStatus, Core, CoreOptions};
