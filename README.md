@@ -28,7 +28,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 **Track** — everything around AniList, marked teal.
 
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
-- Airing titles with a countdown to the next episode, and a `+1` button on everything in progress.
+- Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
 - A profile page with your statistics: time watched, scores, genres, formats and release years.
 
