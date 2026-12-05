@@ -10,6 +10,7 @@ mod inner;
 mod library;
 mod mapping_ops;
 pub mod matching;
+mod offline;
 mod outbox;
 mod playback;
 pub mod sync;

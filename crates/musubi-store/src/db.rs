@@ -79,7 +79,27 @@ const MIGRATIONS: &[M<'_>] = &[
          );
          CREATE INDEX downloads_title ON downloads (title_id);",
     ),
+    // Where the user stopped in a downloaded file, until Jellyfin has heard about it.
+    M::up(
+        "CREATE TABLE watch_state (
+            item_id TEXT PRIMARY KEY,
+            position_secs INTEGER NOT NULL,
+            played INTEGER NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 0
+         );",
+    ),
 ];
+
+/// Where the user stopped in a movie or episode watched from a downloaded file, waiting to
+/// be sent to Jellyfin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchState {
+    pub item_id: String,
+    pub position_secs: u64,
+    pub played: bool,
+    /// Grows with every change, so sending an older state cannot delete a newer one.
+    pub revision: i64,
+}
 
 /// Ein ausstehender Schreibzugriff auf AniList.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -577,6 +597,63 @@ impl Db {
         .await
     }
 
+    // Watch state ------------------------------------------------------------------------
+
+    /// Stores where the user stopped in an item, replacing what was stored for it.
+    pub async fn watch_state_put(
+        &self,
+        item_id: &str,
+        position_secs: u64,
+        played: bool,
+    ) -> Result<(), DbError> {
+        let item_id = item_id.to_owned();
+        let position = i64::try_from(position_secs).unwrap_or(i64::MAX);
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO watch_state (item_id, position_secs, played) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (item_id) DO UPDATE SET
+                    position_secs = excluded.position_secs, played = excluded.played,
+                    revision = watch_state.revision + 1",
+                params![item_id, position, played],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn watch_states(&self) -> Result<Vec<WatchState>, DbError> {
+        self.call(|c| {
+            let mut statement = c.prepare(
+                "SELECT item_id, position_secs, played, revision FROM watch_state ORDER BY item_id",
+            )?;
+            let rows = statement
+                .query_map([], |r| {
+                    Ok(WatchState {
+                        item_id: r.get(0)?,
+                        position_secs: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                        played: r.get(2)?,
+                        revision: r.get(3)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await
+    }
+
+    /// Forgets a state Jellyfin has received, unless it changed meanwhile.
+    pub async fn watch_state_sent(&self, item_id: &str, revision: i64) -> Result<(), DbError> {
+        let item_id = item_id.to_owned();
+        self.call(move |c| {
+            c.execute(
+                "DELETE FROM watch_state WHERE item_id = ?1 AND revision = ?2",
+                params![item_id, revision],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     // Protokoll --------------------------------------------------------------------------
 
     pub async fn log_sync(&self, at: i64, ok: bool, message: &str) -> Result<(), DbError> {
@@ -638,6 +715,22 @@ mod tests {
             attempts: 0,
             added_at,
         }
+    }
+
+    #[tokio::test]
+    async fn a_watch_state_sent_late_does_not_delete_a_newer_one() {
+        let db = Db::open_in_memory().unwrap();
+        db.watch_state_put("e1", 60, false).await.unwrap();
+        let sent = db.watch_states().await.unwrap().remove(0);
+        db.watch_state_put("e1", 0, true).await.unwrap();
+
+        db.watch_state_sent("e1", sent.revision).await.unwrap();
+        let left = db.watch_states().await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].played);
+
+        db.watch_state_sent("e1", left[0].revision).await.unwrap();
+        assert!(db.watch_states().await.unwrap().is_empty());
     }
 
     #[tokio::test]

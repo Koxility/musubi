@@ -10,7 +10,7 @@ use musubi_domain::{
 use crate::inner::now;
 use crate::{Core, CoreError, Result};
 
-const CACHE_LIBRARY: &str = "library.default";
+pub(crate) const CACHE_LIBRARY: &str = "library.default";
 const SHELF_LIMIT: u32 = 24;
 
 /// Die Regale der Startseite.
@@ -62,14 +62,27 @@ impl Core {
         })
     }
 
-    /// Serie oder Film zu einem Regaleintrag.
+    /// The series or movie with this ID. When the server cannot be reached, the last known
+    /// state from the cached library.
     pub async fn library_item(&self, item_id: &str) -> Result<LibraryItem> {
         let session = self.require_jellyfin()?;
-        session
-            .client
-            .item(&session.user_id, item_id)
-            .await?
-            .ok_or_else(|| CoreError::Invalid(format!("{item_id} is not a series or movie")))
+        match session.client.item(&session.user_id, item_id).await {
+            Ok(item) => item
+                .ok_or_else(|| CoreError::Invalid(format!("{item_id} is not a series or movie"))),
+            Err(error) => {
+                let error = CoreError::from(error);
+                if !crate::offline::unreachable(&error) {
+                    return Err(error);
+                }
+                let cached: Vec<LibraryItem> = self
+                    .inner
+                    .db
+                    .cache_get(CACHE_LIBRARY)
+                    .await?
+                    .unwrap_or_default();
+                cached.into_iter().find(|i| i.id == item_id).ok_or(error)
+            }
+        }
     }
 
     pub async fn libraries(&self) -> Result<Vec<Library>> {
@@ -147,9 +160,24 @@ impl Core {
         Ok(session.client.seasons(&session.user_id, series_id).await?)
     }
 
+    /// The episodes of a series. When the server cannot be reached, the downloaded ones.
     pub async fn episodes(&self, series_id: &str) -> Result<Vec<EpisodeRow>> {
         let session = self.require_jellyfin()?;
-        let episodes = session.client.episodes(&session.user_id, series_id).await?;
+        let episodes = match session.client.episodes(&session.user_id, series_id).await {
+            Ok(episodes) => episodes,
+            Err(error) => {
+                let error = CoreError::from(error);
+                let downloaded = if crate::offline::unreachable(&error) {
+                    self.offline_episodes(series_id).await?
+                } else {
+                    vec![]
+                };
+                if downloaded.is_empty() {
+                    return Err(error);
+                }
+                downloaded
+            }
+        };
         let mappings = self.inner.db.mappings_for(series_id).await?;
         Ok(episodes
             .into_iter()

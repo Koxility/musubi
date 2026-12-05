@@ -1900,3 +1900,186 @@ async fn watched_downloads_can_be_cleared_in_one_go() {
     assert!(core.downloads().await.unwrap().is_empty());
     assert!(!done.path.exists());
 }
+
+/// Downloads `e1` and waits until it is complete.
+async fn downloaded_core(
+    dir: &Path,
+    jellyfin: &MockServer,
+    anilist: &MockServer,
+) -> (Core, Arc<ScriptedPlayer>) {
+    Mock::given(method("GET"))
+        .and(path("/Items/e1/Download"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"0123456789".to_vec()))
+        .mount(jellyfin)
+        .await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir, anilist, Some(player.clone())).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.download_episodes(&series(), &[show_episode("e1", 1)])
+        .await
+        .unwrap();
+    wait_download(&core, |d| d.state == DownloadState::Done).await;
+    (core, player)
+}
+
+/// Plays to the end with the scripted player: pause, then go on to the end.
+async fn watch_to_the_end(core: &Core) {
+    let mut events = core.subscribe();
+    core.player_command(PlayerCommand::TogglePause)
+        .await
+        .unwrap();
+    wait_event(
+        &mut events,
+        |e| matches!(e, CoreEvent::Playback(s) if s.paused),
+    )
+    .await;
+    core.player_command(PlayerCommand::TogglePause)
+        .await
+        .unwrap();
+    wait_event(&mut events, |e| matches!(e, CoreEvent::PlaybackEnded)).await;
+}
+
+fn user_data(requests: &[Request]) -> Vec<Value> {
+    requests
+        .iter()
+        .filter(|r| r.url.path() == "/UserItems/e1/UserData")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_downloaded_episode_plays_from_disk_and_still_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    Mock::given(method("POST"))
+        .and(path("/UserItems/e1/UserData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let (core, player) = downloaded_core(dir.path(), &jellyfin, &anilist).await;
+    core.login_anilist_pin("anilist-token").await.unwrap();
+    core.set_mappings("s1", vec![mapping()]).await.unwrap();
+    let mut events = core.subscribe();
+
+    core.play(&series(), Some("e1")).await.unwrap();
+    wait_event(&mut events, |e| matches!(e, CoreEvent::Playback(_))).await;
+    {
+        let opened = player.opened.lock().unwrap();
+        let first = &opened[0].first;
+        let url = first.url.expose_secret();
+        assert!(url.starts_with("file:///"), "{url}");
+        assert!(url.ends_with("Show%20-%20S01E01%20-%20Ep%201.mkv"), "{url}");
+        assert_eq!(first.subtitles.len(), 1);
+        assert!(first.subtitles[0].url.expose_secret().ends_with(".eng.ass"));
+    }
+    watch_to_the_end(&core).await;
+
+    let sent = timeout(Duration::from_secs(10), async {
+        loop {
+            let sent = user_data(&jellyfin.received_requests().await.unwrap());
+            if sent.iter().any(|b| b["Played"] == true) {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Jellyfin never heard that the episode was watched");
+    assert_eq!(sent.last().unwrap()["PlaybackPositionTicks"], 0);
+
+    let requests = jellyfin.received_requests().await.unwrap();
+    let count = |p: &str| requests.iter().filter(|r| r.url.path() == p).count();
+    assert_eq!(
+        count("/Items/e1/PlaybackInfo"),
+        1,
+        "only asked once, to download"
+    );
+    assert_eq!(
+        count("/Sessions/Playing"),
+        0,
+        "a local file is not streamed"
+    );
+
+    // AniList counts the episode as always.
+    timeout(Duration::from_secs(10), async {
+        while saves(&anilist.received_requests().await.unwrap()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("AniList was never updated");
+    assert_eq!(
+        saves(&anilist.received_requests().await.unwrap())[0]["progress"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn without_the_server_downloads_play_and_progress_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = download_server().await;
+    let anilist = mock_anilist(json!([])).await;
+    let (core, player) = downloaded_core(dir.path(), &jellyfin, &anilist).await;
+    // The library was loaded once while online, so it is cached.
+    Mock::given(method("GET"))
+        .and(path("/Items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "TotalRecordCount": 1,
+            "Items": [{"Id": "s1", "Name": "Show", "Type": "Series"}]
+        })))
+        .mount(&jellyfin)
+        .await;
+    core.library(&musubi_core::domain::LibraryQuery::default())
+        .await
+        .unwrap();
+
+    // The server goes away: everything answers 503 from now on.
+    jellyfin.reset().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&jellyfin)
+        .await;
+
+    let rows = core.episodes("s1").await.unwrap();
+    assert_eq!(rows.len(), 1, "the title page shows the downloaded episode");
+    let title = core.library_item("s1").await.unwrap();
+    assert_eq!(title.name, "Show", "the title page opens from the cache");
+    assert!(
+        core.library_item("s9").await.is_err(),
+        "an unknown title stays unknown"
+    );
+    assert_eq!(rows[0].episode.id, "e1");
+
+    let mut events = core.subscribe();
+    core.play(&series(), None).await.unwrap();
+    wait_event(&mut events, |e| matches!(e, CoreEvent::Playback(_))).await;
+    assert!(
+        player.opened.lock().unwrap()[0]
+            .first
+            .url
+            .expose_secret()
+            .starts_with("file:///")
+    );
+    watch_to_the_end(&core).await;
+    assert!(
+        core.send_offline_progress().await.is_err(),
+        "still unreachable"
+    );
+    let rows = core.episodes("s1").await.unwrap();
+    assert!(rows[0].episode.played, "watched offline shows as watched");
+
+    // Back online, the state goes out and is forgotten.
+    jellyfin.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/UserItems/e1/UserData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&jellyfin)
+        .await;
+    assert_eq!(core.send_offline_progress().await.unwrap(), 1);
+    let sent = user_data(&jellyfin.received_requests().await.unwrap());
+    assert_eq!(sent.last().unwrap()["Played"], true);
+    assert_eq!(core.send_offline_progress().await.unwrap(), 0);
+}

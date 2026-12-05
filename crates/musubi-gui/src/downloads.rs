@@ -67,6 +67,8 @@ pub enum Msg {
     Storage(Result<DownloadStorage, String>),
     Tab(Tab),
     OpenTitle(String),
+    /// Plays a downloaded file, also without the server.
+    Play(String),
     Pause(String),
     Resume(String),
     Remove(String),
@@ -150,6 +152,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 },
             );
         }
+        Msg::Play(id) => return perform(async move { core.play_download(&id).await }),
         Msg::Pause(id) => return perform(async move { core.pause_download(&id).await }),
         Msg::Resume(id) => return perform(async move { core.resume_download(&id).await }),
         Msg::Remove(id) => return perform(async move { core.remove_download(&id).await }),
@@ -291,6 +294,18 @@ fn downloaded_view(app: &App) -> Element<'_, Msg> {
             ]
             .spacing(3)
             .width(Fill),
+        ]
+        .spacing(theme::S3)
+        .width(Fill)
+        .align_y(Center);
+        // A movie is one file: it plays right from its head.
+        let head = if first.season.is_none() {
+            head.push(play_button(first))
+        } else {
+            head
+        };
+        let head = row![
+            head,
             ui::secondary("Open title", Msg::OpenTitle(title_id.to_owned())),
             ui::icon_button(
                 Icon::Trash,
@@ -318,12 +333,24 @@ fn downloaded_view(app: &App) -> Element<'_, Msg> {
     column(blocks).spacing(theme::S3).into()
 }
 
+fn play_button(download: &Download) -> Element<'_, Msg> {
+    ui::icon_button(
+        Icon::Play,
+        16.0,
+        theme::TEXT,
+        Some(Msg::Play(download.item_id.clone())),
+        "Play",
+        theme::ghost_button,
+    )
+}
+
 fn file_row(download: &Download) -> Element<'_, Msg> {
     row![
         text(ui::ellipsize(&file_label(download), 80))
             .size(theme::T_SMALL)
             .width(Fill),
         ui::muted(download.size.map(format_size).unwrap_or_default()),
+        play_button(download),
         ui::icon_button(
             Icon::CheckCircle,
             16.0,

@@ -8,6 +8,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 - **Favorites on title pages.** A heart next to *Mark as watched* adds a series or movie to your Jellyfin favorites or removes it. It is filled red while the title is a favorite, the same favorites Jellyfin's own apps show.
 - **Offline downloads.** A new *Downloads* page under *Offline* in the sidebar, between Track and Connect. The download button on a title page fetches the movie or the season on screen, and each episode can be downloaded on its own. Files go to `~/Videos/Musubi`, one folder per title and season, together with external subtitles. *Downloaded* lists what is on this computer, *Queue* shows progress with pause, continue, cancel and retry, and *Storage* picks the folder, sets a size limit and removes watched files. Interrupted downloads continue where they stopped, every finished file keeps a checksum that *Check the file* compares against, and downloads always leave 2 GB free on the drive. `Ctrl+8` opens the page.
+- **Watching offline.** A downloaded file plays from disk, also while the server is reachable. Without the server, the title page shows the downloaded episodes and the Downloads page plays them; where you stopped and what you finished reach Jellyfin once it answers again, and AniList is counted as always.
 - **Favorites in the Library.** A *Favorites* tab after your libraries lists the series and movies you marked with the heart, from every library. Search, filters, sorting and the grid or list view work there as well.
 
 ### Changed

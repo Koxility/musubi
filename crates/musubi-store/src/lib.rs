@@ -6,7 +6,9 @@ pub mod paths;
 pub mod secrets;
 
 pub use config::*;
-pub use db::{Db, DbError, OutboxItem, OutboxOp, ReviewCandidate, ReviewItem, SyncLogEntry};
+pub use db::{
+    Db, DbError, OutboxItem, OutboxOp, ReviewCandidate, ReviewItem, SyncLogEntry, WatchState,
+};
 pub use paths::Paths;
 pub use secrets::{SecretError, SecretKey, SecretStore, open_secret_store};
 

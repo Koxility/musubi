@@ -143,6 +143,8 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 - **Space.** Before each file the rest of it must fit with 2 GB left free on the drive, and within the user's limit.
 - **Errors.** Network and server errors retry with a wait that doubles up to an hour. Disabled downloads, a missing file, a full or read-only drive and the limit wait for the user, with a message that says what to do.
 - **Pause and remove** reach the running attempt as a signal around the whole attempt, so they act at once in every phase; the worker cleans up after itself. A lock keeps a pause and the worker starting the same download from overwriting each other.
+- **Playing.** A downloaded file plays from disk, also while online, and its external subtitles with it; episodes without a download stream as before, in the same queue. A local file is not reported to Jellyfin live. Where the user stopped is stored in `watch_state` and sent with `UserItems/{id}/UserData` by a worker as soon as the server answers; a revision keeps a late send from deleting a newer state. The sync rules and the outbox work as for streams, so AniList is counted offline too.
+- **Without the server.** When it cannot be reached (no connection or a 5xx, not a refusal), the episodes of a series come from its downloads, and a title opens from the cached library.
 - **Folders.** A download keeps the full path it was given, so changing the folder only affects new downloads. The folder dialog comes from the desktop portal through `rfd`.
 
 ### Updates
@@ -170,7 +172,9 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 - The server decides whether to transcode. There are no custom profiles, only `max_bitrate`.
 
 ### Sync and AniList
-- Downloaded files still play through the server; without one, only AniList management works, from the cache.
+- Without a server, only downloaded titles play, and only titles the library showed before open.
+- Jellyfin's dashboard does not show playback of a downloaded file as it happens; the position and watched state arrive afterwards.
+- Downloads are original files; there is no smaller transcoded version.
 - AniList to Jellyfin sync is manual only.
 - AniList tokens must be renewed yearly.
 - AniDB and TVDB provider IDs are not used, because AniList offers no lookup for them.
@@ -186,6 +190,5 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 ## Possible extensions
 
 - Quick Connect as a third Jellyfin login method.
-- Offline mode with downloads.
 - More trackers such as MyAnimeList or Kitsu behind a `Tracker` trait.
 - Notifications for new episodes from AniList airing data.

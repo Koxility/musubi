@@ -173,6 +173,8 @@ The check is a single request to `api.github.com`. It carries Musubi's version a
 
 The download button on a title page fetches the movie or the season on screen; each episode row has its own. Files go to `~/Videos/Musubi` (your videos folder, if it has another name), one folder per title and season. *Storage* on the Downloads page picks another folder with your desktop's folder dialog, which needs `xdg-desktop-portal`; without it, set `folder` under `[downloads]` in `config.toml`. Downloads you already have stay where they are.
 
+A downloaded episode or movie plays from disk, from its title page or with the play button on the Downloads page, with or without the server. Where you stopped and what you finished reach Jellyfin once the server answers again, and AniList is counted as always.
+
 Your Jellyfin user needs the permission *Allow media downloading*, which an administrator sets under *Users*. Without it, Musubi says so instead of downloading.
 
 ### Keyboard shortcuts

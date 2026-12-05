@@ -530,6 +530,27 @@ impl Client {
         Ok(())
     }
 
+    /// Sets where the user stopped in an item and whether it counts as watched, e.g. after
+    /// watching a downloaded file offline.
+    pub async fn set_user_data(
+        &self,
+        user_id: &str,
+        item_id: &str,
+        position_secs: u64,
+        played: bool,
+    ) -> Result<()> {
+        Self::send(
+            self.request(Method::POST, &format!("UserItems/{item_id}/UserData"))
+                .query(&[("userId", user_id)])
+                .json(&json!({
+                    "PlaybackPositionTicks": position_secs * TICKS_PER_SECOND,
+                    "Played": played,
+                })),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Adds the item to the user's Jellyfin favorites or removes it.
     pub async fn set_favorite(&self, user_id: &str, item_id: &str, favorite: bool) -> Result<()> {
         let method = if favorite {
