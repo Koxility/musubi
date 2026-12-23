@@ -84,7 +84,7 @@ const RAIL: [RailGroup; 4] = [
     ),
 ];
 
-const SHORTCUTS: [(&str, &str); 12] = [
+const SHORTCUTS: [(&str, &str); 13] = [
     ("Ctrl+1 to 8", "Switch page"),
     ("Ctrl+B", "Show or hide the sidebar"),
     ("Ctrl+R", "Refresh"),
@@ -92,6 +92,7 @@ const SHORTCUTS: [(&str, &str); 12] = [
         "Space, Left / Right, F, M",
         "In the player: pause, seek, fullscreen, mute",
     ),
+    ("S", "In the player: skip intro, recap or credits"),
     ("Ctrl+P", "Play or pause"),
     ("Alt+Left / Right", "Seek 10 seconds"),
     ("Ctrl+. / Ctrl+,", "Next or previous episode"),
@@ -207,6 +208,7 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
             Key::Named(Named::ArrowRight) => Some(video::Key::Forward),
             Key::Character("f") => Some(video::Key::Fullscreen),
             Key::Character("m") => Some(video::Key::Mute),
+            Key::Character("s") => Some(video::Key::Skip),
             _ => None,
         };
         if let Some(video_key) = video_key {

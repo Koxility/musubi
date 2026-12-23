@@ -24,6 +24,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - A home screen with what to continue, what is next up and what was added recently.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
+- A button to skip intros, recaps and credits, or skipping them automatically.
 
 **Track** — everything around AniList, marked teal.
 
@@ -177,6 +178,12 @@ A downloaded episode or movie plays from disk, from its title page or with the p
 
 Your Jellyfin user needs the permission *Allow media downloading*, which an administrator sets under *Users*. Without it, Musubi says so instead of downloading.
 
+### Skipping intros and credits
+
+While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Sync and player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
+
+The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper). Without them no button appears.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -188,6 +195,7 @@ Your Jellyfin user needs the permission *Allow media downloading*, which an admi
 | `Space` / `Ctrl+P` | Play / pause |
 | `←` / `→` | Seek 10 s (in the player) |
 | `F` / `M` | Fullscreen / mute (in the player) |
+| `S` | Skip the intro, recap or credits (in the player) |
 | `Ctrl+.` / `Ctrl+,` | Next / previous episode |
 | `Ctrl+J` / `Ctrl+K` | Cycle subtitles / audio track |
 | `F1` | Show all shortcuts |
@@ -224,6 +232,9 @@ watched_threshold = 0.85    # an episode counts as watched at 85 %
 
 [player]
 autoplay_next = true
+skip_intro = "button"       # "off", "button" or "auto"
+skip_recap = "button"
+skip_credits = "button"
 
 [secrets]
 backend = "file"            # or "secret-service" for KWallet / GNOME Keyring

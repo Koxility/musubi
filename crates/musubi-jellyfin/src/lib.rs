@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use musubi_domain::{
     Episode, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Season,
-    ShelfItem,
+    Segment, ShelfItem,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
@@ -888,6 +888,23 @@ impl Client {
             "IsMuted": false,
             "CanSeek": true,
         })
+    }
+
+    /// The parts of an episode or movie that can be skipped. Servers before 10.10 do not know
+    /// them, and neither do servers where nothing has detected any; both give an empty list.
+    pub async fn segments(&self, item_id: &str) -> Result<Vec<Segment>> {
+        let found: Result<PagedDto<MediaSegmentDto>> = self
+            .get_json(&format!("MediaSegments/{item_id}"), &[])
+            .await;
+        match found {
+            Ok(page) => Ok(page
+                .items
+                .into_iter()
+                .filter_map(MediaSegmentDto::into_segment)
+                .collect()),
+            Err(Error::Http { status: 404, .. }) => Ok(vec![]),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn report_started(&self, report: ProgressReport<'_>) -> Result<()> {

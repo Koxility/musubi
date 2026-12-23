@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind,
-    resolve_episode,
+    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Segment,
+    SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -151,16 +151,21 @@ async fn core_with_player(
     Core::open(paths, options).await.unwrap()
 }
 
-/// Spielt eine Folge nach festem Ablauf ab, statt ein Video zu öffnen: Start an der
-/// Resume-Position, Pause beim ersten Umschalten, Ende beim zweiten.
+/// The segments a session was given, with the index of their playlist item.
+type SegmentLog = Arc<Mutex<Vec<(usize, Vec<Segment>)>>>;
+
+/// Plays an episode by a fixed script instead of opening a video: starts at the resume
+/// position, pauses on the first toggle and ends on the second.
 #[derive(Default)]
 struct ScriptedPlayer {
     opened: Mutex<Vec<OpenRequest>>,
+    segments: SegmentLog,
 }
 
 struct ScriptedSession {
     events: mpsc::Sender<PlayerEvent>,
     toggles: Mutex<u32>,
+    segments: SegmentLog,
 }
 
 #[async_trait]
@@ -185,6 +190,7 @@ impl PlayerBackend for ScriptedPlayer {
         let session = ScriptedSession {
             events,
             toggles: Mutex::new(0),
+            segments: Arc::clone(&self.segments),
         };
         Ok((Arc::new(session), receiver))
     }
@@ -193,6 +199,11 @@ impl PlayerBackend for ScriptedPlayer {
 #[async_trait]
 impl PlayerSession for ScriptedSession {
     async fn append(&self, _item: PlayItem) -> Result<(), PlayerError> {
+        Ok(())
+    }
+
+    async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> Result<(), PlayerError> {
+        self.segments.lock().unwrap().push((index, segments));
         Ok(())
     }
 
@@ -410,6 +421,41 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         (900, 1),
         "placeholder must be replaced"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_player_learns_which_parts_can_be_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/MediaSegments/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Items": [
+            {"Type": "Intro", "StartTicks": 600_000_000u64, "EndTicks": 1_500_000_000u64},
+        ]})))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir.path(), &anilist, Some(player.clone())).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+
+    core.play(&series(), None).await.unwrap();
+
+    timeout(Duration::from_secs(10), async {
+        while player.segments.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the segments never arrived");
+    let intro = Segment {
+        kind: SegmentKind::Intro,
+        start: 60.0,
+        end: 150.0,
+    };
+    assert_eq!(*player.segments.lock().unwrap(), vec![(0, vec![intro])]);
 }
 
 #[tokio::test]

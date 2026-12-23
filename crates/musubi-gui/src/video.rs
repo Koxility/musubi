@@ -13,10 +13,13 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use iced::mouse::Interaction;
-use iced::widget::{Space, center, column, container, mouse_area, row, slider, stack, text};
+use iced::widget::{
+    Space, button, center, column, container, mouse_area, row, slider, stack, text,
+};
 use iced::{Center, Color, ContentFit, Element, Fill, Subscription, Task, window};
 use iced_video_player::{Video, VideoPlayer};
-use musubi_core::{PlayerBackend, PlayerCommand};
+use musubi_core::domain::{Segment, SegmentKind, SkipTarget, segment_at};
+use musubi_core::{PlayerBackend, PlayerCommand, PlayerConfig, SkipMode};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerEvent, PlayerSession, Result as PlayerResult,
     SessionHandle,
@@ -42,11 +45,15 @@ const PREROLL_TIMEOUT: u64 = 60;
 const CONTROLS_VISIBLE: Duration = Duration::from_secs(3);
 const POSITION_INTERVAL: Duration = Duration::from_secs(1);
 const EVENT_BUFFER: usize = 256;
+/// Distance of the skip button from the bottom, clear of the seek bar and its buttons.
+const SKIP_BOTTOM: f32 = 116.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
     Open(Box<OpenRequest>, mpsc::Sender<PlayerEvent>),
     Append(Box<PlayItem>),
+    /// The parts of this playlist item that can be skipped.
+    Segments(usize, Vec<Segment>),
     Control(PlayerCommand),
 }
 
@@ -84,6 +91,10 @@ fn send(commands: &mpsc::UnboundedSender<Command>, command: Command) -> PlayerRe
 impl PlayerSession for EmbeddedSession {
     async fn append(&self, item: PlayItem) -> PlayerResult<()> {
         send(&self.commands, Command::Append(Box::new(item)))
+    }
+
+    async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> PlayerResult<()> {
+        send(&self.commands, Command::Segments(index, segments))
     }
 
     async fn command(&self, command: PlayerCommand) -> PlayerResult<()> {
@@ -252,6 +263,11 @@ struct Session {
     video: Option<Video>,
     subtitles_on: bool,
     last_position: Instant,
+    /// The parts of the current item that can be skipped.
+    segments: Vec<Segment>,
+    /// Segments skipped automatically. Once each, so that going back into an intro on
+    /// purpose shows it.
+    auto_skipped: Vec<usize>,
 }
 
 impl Session {
@@ -259,6 +275,22 @@ impl Session {
         if self.events.try_send(event).is_err() {
             tracing::debug!("playback event dropped");
         }
+    }
+
+    /// The segment on screen, unless its kind is switched off.
+    fn skippable(&self, config: &PlayerConfig) -> Option<(usize, Segment, SkipMode)> {
+        let position = self.video.as_ref()?.position().as_secs_f64();
+        let (index, segment) = segment_at(&self.segments, position)?;
+        let mode = config.skip_mode(segment.kind);
+        (mode != SkipMode::Off).then_some((index, segment, mode))
+    }
+
+    fn skip_target(&self, segment: &Segment) -> SkipTarget {
+        let duration = self
+            .video
+            .as_ref()
+            .map_or(0.0, |v| v.duration().as_secs_f64());
+        segment.skip_target(duration, self.playlist.next_index().is_some())
     }
 
     fn title(&self) -> &str {
@@ -328,6 +360,7 @@ pub enum Key {
     Forward,
     Fullscreen,
     Mute,
+    Skip,
 }
 
 #[derive(Debug, Clone)]
@@ -338,6 +371,8 @@ pub enum Msg {
     Tick,
     Activity,
     Control(PlayerCommand),
+    /// Skips the segment on screen.
+    Skip,
     Key(Key),
     Stop,
     ToggleFullscreen,
@@ -386,6 +421,8 @@ fn load(app: &mut App, index: usize) -> Task<Message> {
     };
     session.playlist.index = index;
     session.video = None;
+    session.segments.clear();
+    session.auto_skipped.clear();
     let headers = session.headers.clone();
     app.video.generation += 1;
     let generation = app.video.generation;
@@ -452,14 +489,53 @@ fn jump(app: &mut App, index: Option<usize>) -> Task<Message> {
     load(app, index)
 }
 
+/// Leaves the segment on screen: to its end, or on to the next episode from the credits.
+fn skip(app: &mut App) -> Task<Message> {
+    let config = app.config.player;
+    let Some(session) = &mut app.video.session else {
+        return Task::none();
+    };
+    let Some((_, segment, _)) = session.skippable(&config) else {
+        return Task::none();
+    };
+    match session.skip_target(&segment) {
+        // To the frame: a jump to the keyframe before it could land inside the segment.
+        SkipTarget::Position(end) => {
+            seek(session, end, true);
+            Task::none()
+        }
+        // Whoever reached the credits has watched the episode.
+        SkipTarget::NextEpisode => end_item(app),
+    }
+}
+
+/// Ends the current item as watched and plays the next one, or closes the player.
+fn end_item(app: &mut App) -> Task<Message> {
+    let Some(session) = &app.video.session else {
+        return Task::none();
+    };
+    session.emit(PlayerEvent::Ended {
+        index: session.playlist.index,
+        reason: EndReason::Eof,
+    });
+    match session.playlist.next_index() {
+        Some(index) => load(app, index),
+        None => close(app),
+    }
+}
+
 fn seek_to(session: &mut Session, target: f64) {
+    seek(session, target, false);
+}
+
+fn seek(session: &mut Session, target: f64, accurate: bool) {
     let Some(video) = &mut session.video else {
         return;
     };
     let duration = video.duration().as_secs_f64();
     let upper = if duration > 0.0 { duration } else { f64::MAX };
     let position = Duration::from_secs_f64(target.clamp(0.0, upper));
-    if let Err(error) = video.seek(position, false) {
+    if let Err(error) = video.seek(position, accurate) {
         tracing::warn!(%error, "seeking failed");
         return;
     }
@@ -565,6 +641,8 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
                 video: None,
                 subtitles_on: true,
                 last_position: Instant::now(),
+                segments: vec![],
+                auto_skipped: vec![],
             });
             app.video.show_controls();
             load(app, 0)
@@ -572,6 +650,14 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
         Command::Append(item) => {
             if let Some(session) = &mut app.video.session {
                 session.playlist.items.push(*item);
+            }
+            Task::none()
+        }
+        Command::Segments(index, segments) => {
+            if let Some(session) = &mut app.video.session
+                && session.playlist.index == index
+            {
+                session.segments = segments;
             }
             Task::none()
         }
@@ -614,19 +700,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Command(command) => return on_command(app, command),
         Msg::Prepared(generation, result) => return on_prepared(app, generation, result),
-        Msg::EndOfStream => {
-            let Some(session) = &app.video.session else {
-                return Task::none();
-            };
-            session.emit(PlayerEvent::Ended {
-                index: session.playlist.index,
-                reason: EndReason::Eof,
-            });
-            return match session.playlist.next_index() {
-                Some(index) => load(app, index),
-                None => close(app),
-            };
-        }
+        Msg::EndOfStream => return end_item(app),
+        Msg::Skip => return skip(app),
         Msg::Tick => {
             if let Some(session) = &mut app.video.session
                 && session.last_position.elapsed() >= POSITION_INTERVAL
@@ -634,6 +709,15 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             {
                 session.report_position(video);
                 session.last_position = Instant::now();
+            }
+            let config = app.config.player;
+            if app.video.seek_preview.is_none()
+                && let Some(session) = &mut app.video.session
+                && let Some((index, _, SkipMode::Auto)) = session.skippable(&config)
+                && !session.auto_skipped.contains(&index)
+            {
+                session.auto_skipped.push(index);
+                return skip(app);
             }
         }
         Msg::Activity => app.video.show_controls(),
@@ -645,6 +729,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Key::Forward => apply(app, PlayerCommand::SeekRelative(SEEK_STEP)),
                 Key::Fullscreen => update(app, Msg::ToggleFullscreen),
                 Key::Mute => update(app, Msg::ToggleMute),
+                Key::Skip => skip(app),
             };
         }
         Msg::Key(_) => {}
@@ -891,6 +976,34 @@ fn loading<'a>() -> Element<'a, Msg> {
     .into()
 }
 
+/// The button that skips the segment on screen. It shows for as long as the segment plays,
+/// also while the other controls are hidden, and keeps its place above them.
+fn skip_button<'a>(session: &Session, config: &PlayerConfig) -> Option<Element<'a, Msg>> {
+    let (_, segment, _) = session.skippable(config)?;
+    let label = match (session.skip_target(&segment), segment.kind) {
+        (SkipTarget::NextEpisode, _) => "Next episode",
+        (_, SegmentKind::Intro) => "Skip intro",
+        (_, SegmentKind::Recap) => "Skip recap",
+        (_, SegmentKind::Outro) => "Skip credits",
+    };
+    let skip = button(
+        row![
+            text(label).size(theme::T_BODY).font(theme::SEMIBOLD),
+            ui::icon(Icon::SkipNext, 18.0, theme::ON_VIDEO),
+        ]
+        .spacing(theme::S2)
+        .align_y(Center),
+    )
+    .padding([theme::S3, theme::S4])
+    .style(theme::skip_button)
+    .on_press(Msg::Skip);
+    Some(
+        iced::widget::bottom_right(skip)
+            .padding(iced::padding::bottom(SKIP_BOTTOM).right(theme::S5))
+            .into(),
+    )
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.video;
     let Some(session) = &state.session else {
@@ -931,6 +1044,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             container(middle).height(Fill),
             bottom
         ]);
+    }
+    if let Some(skip) = skip_button(session, &app.config.player) {
+        layers = layers.push(skip);
     }
     Element::from(layers).map(Message::Video)
 }

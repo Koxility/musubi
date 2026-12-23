@@ -1,4 +1,4 @@
-use musubi_domain::{ItemKind, LibraryQuery};
+use musubi_domain::{ItemKind, LibraryQuery, Segment, SegmentKind};
 use musubi_jellyfin::{Client, Error, Identity, PlayMethod, ProgressReport};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -497,4 +497,29 @@ async fn subtitles_are_only_fetched_from_the_server_itself() {
     assert_eq!(client.subtitle_file(&own).await.unwrap(), b"1\n00:00");
     let foreign = subtitle("https://elsewhere.example/sub.srt".into());
     assert!(client.subtitle_file(&foreign).await.is_err());
+}
+
+#[tokio::test]
+async fn segments_keep_only_what_can_be_skipped() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/MediaSegments/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Items": [
+            {"Type": "Recap", "StartTicks": 0, "EndTicks": 455_000_000},
+            {"Type": "Commercial", "StartTicks": 500_000_000, "EndTicks": 600_000_000},
+            {"Type": "Outro", "StartTicks": 900_000_000, "EndTicks": 900_000_000},
+        ], "TotalRecordCount": 3, "StartIndex": 0})))
+        .mount(&server)
+        .await;
+
+    let segments = client(&server).segments("e1").await.unwrap();
+
+    let recap = Segment {
+        kind: SegmentKind::Recap,
+        start: 0.0,
+        end: 45.5,
+    };
+    assert_eq!(segments, vec![recap]);
+    // A server before 10.10 answers 404 for everything there.
+    assert!(client(&server).segments("e2").await.unwrap().is_empty());
 }

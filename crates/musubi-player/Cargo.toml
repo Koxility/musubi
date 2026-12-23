@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+musubi-domain.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true

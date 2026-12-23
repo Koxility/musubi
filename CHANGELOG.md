@@ -4,6 +4,10 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Skip intros, recaps and credits.** While such a part plays, the player shows a button that jumps past it; `S` does the same. At the end of an episode it says *Next episode* and counts the one you leave as watched, unless a scene follows the credits. *Settings* has the choice between off, a button and skipping automatically for each of the three. The times come from Jellyfin 10.10 or newer, where a plugin such as Intro Skipper detects them.
+
 ### Fixed
 
 - **Going back keeps your place.** Closing a title page returns to where you had scrolled in the Library, on Home, on the AniList page and in Downloads, instead of to the top. The same goes for leaving the player.

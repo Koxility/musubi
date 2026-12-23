@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use musubi_domain::{Episode, ItemKind, LibraryItem, ShelfItem};
+use musubi_domain::{Episode, ItemKind, LibraryItem, Segment, SegmentKind, ShelfItem};
 use serde::Deserialize;
 
-use crate::{provider_map, ticks_to_secs};
+use crate::{TICKS_PER_SECOND, provider_map, ticks_to_secs};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -32,6 +32,33 @@ pub struct UserDto {
 pub struct PagedDto<T> {
     pub items: Vec<T>,
     pub total_record_count: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaSegmentDto {
+    #[serde(rename = "Type")]
+    pub kind: String,
+    pub start_ticks: u64,
+    pub end_ticks: u64,
+}
+
+impl MediaSegmentDto {
+    /// `None` for kinds Musubi does not skip, such as commercials, and for empty ranges.
+    pub fn into_segment(self) -> Option<Segment> {
+        let kind = match self.kind.as_str() {
+            "Intro" => SegmentKind::Intro,
+            "Recap" => SegmentKind::Recap,
+            "Outro" => SegmentKind::Outro,
+            _ => return None,
+        };
+        let secs = |ticks: u64| ticks as f64 / TICKS_PER_SECOND as f64;
+        (self.end_ticks > self.start_ticks).then(|| Segment {
+            kind,
+            start: secs(self.start_ticks),
+            end: secs(self.end_ticks),
+        })
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -74,6 +74,7 @@ About a dozen operations do not justify a code generation step with a checked-in
 2. The Jellyfin token travels as an HTTP header set on the GStreamer source, never in the stream URL.
 3. Progress goes to Jellyfin every 10 s and on pause and seek. The next episode is queued while the current one plays, so next and previous work.
 4. Once the watched threshold (85 % by default) is reached, or at the end of the file, the sync rules apply.
+5. Once an item starts, the core asks Jellyfin for its media segments (`GET /MediaSegments/{id}`) in the background and hands intro, recap and credits to the player with `PlayerSession::set_segments`. `musubi-domain::segment` decides where a skip leads. Leaving the credits for the next episode reports the current one as played to the end, whatever the watched threshold says.
 
 ### Matching
 

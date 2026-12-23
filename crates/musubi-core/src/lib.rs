@@ -34,6 +34,6 @@ pub use musubi_player::{
     PlayerSession, SessionHandle,
 };
 pub use musubi_store::{
-    AniListLoginFlow, Config, OutboxItem, OutboxOp, Paths, ReviewCandidate, ReviewItem,
-    SyncLogEntry, ViewConfig, ViewMode, ViewSize,
+    AniListLoginFlow, Config, OutboxItem, OutboxOp, Paths, PlayerConfig, ReviewCandidate,
+    ReviewItem, SkipMode, SyncLogEntry, ViewConfig, ViewMode, ViewSize,
 };

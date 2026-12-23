@@ -432,6 +432,22 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
     Mock::given(method("POST")).and(path_regex("^/Items/[^/]+/PlaybackInfo$"))
         .respond_with(ok(json!({"PlaySessionId": "ps", "MediaSources": [{"Id": "ms", "SupportsDirectStream": true}]})))
         .mount(&server).await;
+    // A recap, an intro and credits, short enough to see them all in a test video of two
+    // minutes.
+    Mock::given(method("GET"))
+        .and(path_regex("^/MediaSegments/[^/]+$"))
+        .respond_with(|_: &Request| {
+            let segment = |kind, start: u64, end: u64| {
+                json!({"Type": kind, "StartTicks": start * 10_000_000, "EndTicks": end * 10_000_000})
+            };
+            ok(json!({"Items": [
+                segment("Recap", 2, 12),
+                segment("Intro", 14, 40),
+                segment("Outro", 80, 115),
+            ]}))
+        })
+        .mount(&server)
+        .await;
     Mock::given(path_regex("^/UserFavoriteItems/[^/]+$"))
         .respond_with(|request: &Request| {
             let id = request.url.path().rsplit('/').next().unwrap_or_default();

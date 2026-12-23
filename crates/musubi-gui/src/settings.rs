@@ -2,7 +2,8 @@
 
 use iced::widget::{column, container, row, slider, text};
 use iced::{Center, Element, Fill, Task};
-use musubi_core::Config;
+use musubi_core::domain::SegmentKind;
+use musubi_core::{Config, PlayerConfig, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
@@ -17,7 +18,7 @@ pub struct State {
     anilist: anilist_login::State,
     auto_sync: bool,
     threshold: f64,
-    autoplay: bool,
+    player: PlayerConfig,
 }
 
 impl State {
@@ -35,13 +36,13 @@ impl State {
         self.anilist.reload(config);
         self.auto_sync = config.sync.auto_sync;
         self.threshold = config.sync.watched_threshold * 100.0;
-        self.autoplay = config.player.autoplay_next;
+        self.player = config.player;
     }
 
     fn apply(&self, config: &mut Config) {
         config.sync.auto_sync = self.auto_sync;
         config.sync.watched_threshold = self.threshold / 100.0;
-        config.player.autoplay_next = self.autoplay;
+        config.player = self.player;
         config.anilist.client_id = self.anilist.own_client_id();
     }
 }
@@ -55,6 +56,7 @@ pub enum Edit {
     AutoSync(bool),
     Threshold(f64),
     Autoplay(bool),
+    Skip(SegmentKind, SkipMode),
 }
 
 #[derive(Debug, Clone)]
@@ -85,7 +87,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::ApiKey(v) => s.api_key = v,
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
-                Edit::Autoplay(v) => s.autoplay = v,
+                Edit::Autoplay(v) => s.player.autoplay_next = v,
+                Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
             }
         }
         Msg::LoginJellyfin => {
@@ -182,6 +185,46 @@ fn half<'a>(field: Element<'a, Msg>) -> Element<'a, Msg> {
     container(field).width(Fill).into()
 }
 
+/// What the player does with intros, recaps and credits, one row of choices each.
+fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
+    let line = |name: &'static str, kind| {
+        let choices = [
+            ("Off", SkipMode::Off),
+            ("Show a button", SkipMode::Button),
+            ("Skip automatically", SkipMode::Auto),
+        ]
+        .map(|(label, mode)| {
+            let active = player.skip_mode(kind) == mode;
+            ui::chip(
+                label,
+                active,
+                Msg::Edit(Edit::Skip(kind, mode)),
+                theme::TEXT,
+            )
+        });
+        row![
+            text(name).size(theme::T_BODY).width(90),
+            row(choices).spacing(theme::S2),
+        ]
+        .align_y(Center)
+        .into()
+    };
+    column![
+        column([
+            line("Intro", SegmentKind::Intro),
+            line("Recap", SegmentKind::Recap),
+            line("Credits", SegmentKind::Outro),
+        ])
+        .spacing(theme::S2),
+        ui::muted(
+            "The times come from your Jellyfin server (10.10 or newer), where a plugin such as \
+             Intro Skipper detects them."
+        ),
+    ]
+    .spacing(theme::S2)
+    .into()
+}
+
 /// Version and git commit of this build, so bug reports are unambiguous, and the update
 /// button next to them.
 fn about(app: &App) -> Element<'_, Message> {
@@ -271,9 +314,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             s.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
         ),
-        ui::toggle("Play the next episode automatically", s.autoplay, |v| {
-            Msg::Edit(Edit::Autoplay(v))
-        }),
+        ui::toggle(
+            "Play the next episode automatically",
+            s.player.autoplay_next,
+            |v| { Msg::Edit(Edit::Autoplay(v)) }
+        ),
+        skipping(&s.player),
         column![
             row![
                 text("Count an episode as watched at").size(theme::T_BODY),

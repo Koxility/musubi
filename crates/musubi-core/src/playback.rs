@@ -230,9 +230,34 @@ impl Run {
             tracing::warn!(%error, "start report failed");
         }
         self.current = Some(current);
+        self.look_up_segments(index);
         if let Err(error) = self.append_next(index).await {
             tracing::warn!(%error, "could not queue the next episode");
         }
+    }
+
+    /// Fetches the skippable parts of an episode in the background, so neither the start nor
+    /// the next progress report waits for it.
+    fn look_up_segments(&self, index: usize) {
+        if !self.core.inner.config().player.skips_anything() {
+            return;
+        }
+        let client = self.jellyfin.client.clone();
+        let session = self.session.clone();
+        let id = self.queue[index].id.clone();
+        tokio::spawn(async move {
+            let segments = match client.segments(&id).await {
+                Ok(segments) if segments.is_empty() => return,
+                Ok(segments) => segments,
+                Err(error) => {
+                    tracing::warn!(%error, "could not fetch the skippable parts");
+                    return;
+                }
+            };
+            if let Err(error) = session.set_segments(index, segments).await {
+                tracing::debug!(%error, "playback ended before its skippable parts arrived");
+            }
+        });
     }
 
     fn publish(&self) {

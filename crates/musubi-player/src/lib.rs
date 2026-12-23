@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use musubi_domain::Segment;
 use secrecy::SecretString;
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -87,8 +88,11 @@ pub enum PlayerEvent {
 
 #[async_trait]
 pub trait PlayerSession: Send + Sync {
-    /// Hängt einen Eintrag an die Wiedergabeliste an.
+    /// Adds an item to the end of the playlist.
     async fn append(&self, item: PlayItem) -> Result<()>;
+    /// Tells the player which parts of item `index` can be skipped. They arrive after the
+    /// item started, so that looking them up never delays playback.
+    async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> Result<()>;
     async fn command(&self, command: PlayerCommand) -> Result<()>;
 }
 

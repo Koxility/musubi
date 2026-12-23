@@ -3236,6 +3236,7 @@ name = "musubi-player"
 version = "0.6.0"
 dependencies = [
  "async-trait",
+ "musubi-domain",
  "secrecy",
  "thiserror 2.0.21",
  "tokio",
