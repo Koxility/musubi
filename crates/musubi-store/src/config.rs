@@ -28,6 +28,20 @@ pub struct Config {
     pub secrets: SecretsConfig,
     pub ui: UiConfig,
     pub downloads: DownloadsConfig,
+    pub notifications: NotificationsConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// A desktop notification when an episode of a title the user watches has aired.
+    pub new_episodes: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { new_episodes: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

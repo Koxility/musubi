@@ -133,6 +133,10 @@ Every AniList write first lands in the SQLite table `outbox`, and the UI updates
 
 The rate limiter starts at the measured limit of 30 requests per minute, adopts `X-RateLimit-Limit` from every response and honors `Retry-After`.
 
+### New episodes
+
+`airing.rs` checks the local anime list every minute; `next_airing` already holds the times, so waiting costs no requests. An episode counts as due when its time has come within the last 24 hours, it is not watched yet and it was not announced before (`anilist.announced` in the cache table). The list from before the first reload and the one from the last round are checked too, because AniList moves on to the following episode the moment one airs. The notification goes straight to `org.freedesktop.Notifications` with zbus; without such a service it becomes a message inside the window. Only the GUI starts the check, never the command line.
+
 ### Downloads
 
 `musubi-core/src/downloads.rs` runs offline downloads of the user's own Jellyfin titles; the GUI only queues, pauses, removes and lists them.
@@ -192,4 +196,3 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 
 - Quick Connect as a third Jellyfin login method.
 - More trackers such as MyAnimeList or Kitsu behind a `Tracker` trait.
-- Notifications for new episodes from AniList airing data.

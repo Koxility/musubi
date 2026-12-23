@@ -1,5 +1,6 @@
 //! Fachlogik von Musubi und die Schnittstelle für die GUI.
 
+mod airing;
 mod anilist_ops;
 mod auth;
 mod downloads;

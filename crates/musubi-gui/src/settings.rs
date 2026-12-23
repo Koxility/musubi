@@ -19,6 +19,7 @@ pub struct State {
     auto_sync: bool,
     threshold: f64,
     player: PlayerConfig,
+    notify: bool,
 }
 
 impl State {
@@ -37,12 +38,14 @@ impl State {
         self.auto_sync = config.sync.auto_sync;
         self.threshold = config.sync.watched_threshold * 100.0;
         self.player = config.player;
+        self.notify = config.notifications.new_episodes;
     }
 
     fn apply(&self, config: &mut Config) {
         config.sync.auto_sync = self.auto_sync;
         config.sync.watched_threshold = self.threshold / 100.0;
         config.player = self.player;
+        config.notifications.new_episodes = self.notify;
         config.anilist.client_id = self.anilist.own_client_id();
     }
 }
@@ -56,6 +59,7 @@ pub enum Edit {
     AutoSync(bool),
     Threshold(f64),
     Autoplay(bool),
+    Notify(bool),
     Skip(SegmentKind, SkipMode),
 }
 
@@ -88,6 +92,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
                 Edit::Autoplay(v) => s.player.autoplay_next = v,
+                Edit::Notify(v) => s.notify = v,
                 Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
             }
         }
@@ -313,6 +318,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             "Update AniList automatically while watching",
             s.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
+        ),
+        ui::toggle(
+            "Notify me when an episode I am waiting for has aired",
+            s.notify,
+            |v| Msg::Edit(Edit::Notify(v))
         ),
         ui::toggle(
             "Play the next episode automatically",

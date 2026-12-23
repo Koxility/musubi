@@ -7,6 +7,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 ### Added
 
 - **Skip intros, recaps and credits.** While such a part plays, the player shows a button that jumps past it; `S` does the same. At the end of an episode it says *Next episode* and counts the one you leave as watched, unless a scene follows the credits. *Settings* has the choice between off, a button and skipping automatically for each of the three. The times come from Jellyfin 10.10 or newer, where a plugin such as Intro Skipper detects them.
+- **A notification when a new episode airs.** While Musubi runs, your desktop tells you as soon as an episode of a title on your AniList *Watching* list has aired. Episodes from the last 24 hours are announced at the next start. It can be switched off in *Settings*.
 
 ### Fixed
 
