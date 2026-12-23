@@ -443,19 +443,141 @@ async fn the_player_learns_which_parts_can_be_skipped() {
 
     core.play(&series(), None).await.unwrap();
 
-    timeout(Duration::from_secs(10), async {
-        while player.segments.lock().unwrap().is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the segments never arrived");
+    segments_arrive(&player, 1).await;
     let intro = Segment {
         kind: SegmentKind::Intro,
         start: 60.0,
         end: 150.0,
     };
     assert_eq!(*player.segments.lock().unwrap(), vec![(0, vec![intro])]);
+}
+
+async fn segments_arrive(player: &ScriptedPlayer, count: usize) {
+    timeout(Duration::from_secs(10), async {
+        while player.segments.lock().unwrap().len() < count {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the segments never arrived");
+}
+
+/// Logs in to `jellyfin` with a scripted player and `skip_times` in the place of TheIntroDB.
+async fn skip_core(
+    dir: &Path,
+    jellyfin: &MockServer,
+    skip_times: &MockServer,
+) -> (Core, Arc<ScriptedPlayer>) {
+    let paths = Paths::under(dir).unwrap();
+    Config::default().save(&paths.config_file()).unwrap();
+    let player = Arc::new(ScriptedPlayer::default());
+    let options = CoreOptions {
+        player: Some(player.clone()),
+        skip_times_endpoint: Some(skip_times.uri()),
+        ..CoreOptions::default()
+    };
+    let core = Core::open(paths, options).await.unwrap();
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    (core, player)
+}
+
+fn series_with_tvdb_id() -> LibraryItem {
+    let mut item = series();
+    item.provider_ids.insert("Tvdb".into(), "267440".into());
+    item
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn times_missing_on_the_server_are_looked_up_online_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let skip_times = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/media"))
+        .and(query_param("tvdb_id", "267440"))
+        .and(query_param("season", "1"))
+        .and(query_param("episode", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "tvdb_id": 267440, "type": "tv", "season": 1, "episode": 1,
+            "intro": [{"start_ms": 1000, "end_ms": 3000}],
+        })))
+        .expect(1)
+        .mount(&skip_times)
+        .await;
+    let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 1).await;
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 2).await;
+
+    let intro = Segment {
+        kind: SegmentKind::Intro,
+        start: 1.0,
+        end: 3.0,
+    };
+    let expected = (0, vec![intro]);
+    assert_eq!(
+        *player.segments.lock().unwrap(),
+        vec![expected.clone(), expected]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_looked_up_online_when_jellyfin_knows_or_the_user_objects() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let skip_times = MockServer::start().await;
+    let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+    core.update_config(|c| c.player.skip_times_online = false)
+        .unwrap();
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(player.segments.lock().unwrap().is_empty());
+
+    core.update_config(|c| c.player.skip_times_online = true)
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/MediaSegments/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Items": [
+            {"Type": "Intro", "StartTicks": 600_000_000u64, "EndTicks": 1_500_000_000u64},
+        ]})))
+        .mount(&jellyfin)
+        .await;
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 1).await;
+
+    assert!(skip_times.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_lookup_is_repeated_but_an_unknown_episode_is_not() {
+    for (status, requests) in [(500, 2), (404, 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let jellyfin = mock_jellyfin().await;
+        let skip_times = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/media"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&skip_times)
+            .await;
+        let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+        for _ in 0..2 {
+            core.play(&series_with_tvdb_id(), None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+
+        assert_eq!(
+            skip_times.received_requests().await.unwrap().len(),
+            requests,
+            "status {status}"
+        );
+        assert!(player.segments.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

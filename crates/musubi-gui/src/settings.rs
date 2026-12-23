@@ -9,6 +9,9 @@ use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
 use crate::{logo, quick_connect, setup, theme, ui, updates};
 
+/// Whoever answers the online lookup of skip times.
+const SKIP_TIMES_URL: &str = "https://theintrodb.org";
+
 #[derive(Default)]
 pub struct State {
     url: String,
@@ -62,6 +65,7 @@ pub enum Edit {
     Autoplay(bool),
     Notify(bool),
     Skip(SegmentKind, SkipMode),
+    SkipTimesOnline(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +79,7 @@ pub enum Msg {
     LoggedIn(Result<String, String>),
     Save,
     RunSetup,
+    OpenSkipTimes,
 }
 
 fn logged_in(result: Result<String, String>) -> Message {
@@ -96,6 +101,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::Autoplay(v) => s.player.autoplay_next = v,
                 Edit::Notify(v) => s.notify = v,
                 Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
+                Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
             }
         }
         Msg::LoginJellyfin => {
@@ -170,6 +176,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Err(error) => app.toast(error.to_string(), false),
             }
         }
+        Msg::OpenSkipTimes => {
+            if open::that_detached(SKIP_TIMES_URL).is_err() {
+                app.toast(format!("Could not open {SKIP_TIMES_URL}"), false);
+            }
+        }
         Msg::RunSetup => app.setup = Some(setup::State::new(&app.config, &app.auth)),
     }
     Task::none()
@@ -240,6 +251,17 @@ fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
             "The times come from your Jellyfin server (10.10 or newer), where a plugin such as \
              Intro Skipper detects them."
         ),
+        ui::toggle(
+            "Look up missing times online",
+            player.skip_times_online,
+            |v| Msg::Edit(Edit::SkipTimesOnline(v))
+        ),
+        row![
+            ui::muted("Asks TheIntroDB for the series, season and episode you play."),
+            ui::quiet("theintrodb.org", Msg::OpenSkipTimes),
+        ]
+        .spacing(theme::S2)
+        .align_y(Center),
     ]
     .spacing(theme::S2)
     .into()

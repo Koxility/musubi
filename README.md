@@ -183,7 +183,9 @@ Your Jellyfin user needs the permission *Allow media downloading*, which an admi
 
 While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Sync and player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
 
-The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper). Without them no button appears.
+The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
+
+When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* in *Settings* switches this off. If neither source has times, no button appears.
 
 ### Keyboard shortcuts
 
@@ -236,6 +238,7 @@ autoplay_next = true
 skip_intro = "button"       # "off", "button" or "auto"
 skip_recap = "button"
 skip_credits = "button"
+skip_times_online = true    # ask TheIntroDB when Jellyfin has no times
 
 [notifications]
 new_episodes = true         # tell me when an episode I am waiting for has aired

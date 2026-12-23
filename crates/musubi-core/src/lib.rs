@@ -14,6 +14,7 @@ pub mod matching;
 mod offline;
 mod outbox;
 mod playback;
+mod skip_times;
 pub mod sync;
 mod sync_ops;
 mod updates;

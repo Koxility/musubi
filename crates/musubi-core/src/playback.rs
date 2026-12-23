@@ -3,6 +3,7 @@
 //! A downloaded file plays from disk, also while online. Its progress is not reported live;
 //! where the user stopped is stored and sent to Jellyfin when the server answers.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use musubi_domain::{Download, ItemKind, LibraryItem};
@@ -15,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::inner::{ActivePlayback, JellyfinSession};
+use crate::skip_times::SkipQuery;
 use crate::{Core, CoreError, CoreEvent, PlaybackState, Result};
 
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
@@ -25,6 +27,7 @@ struct QueueEntry {
     season: u32,
     number: u32,
     title: String,
+    runtime_secs: Option<u64>,
     resume_secs: Option<f64>,
     /// The downloaded file, if there is one; it plays instead of the stream.
     local: Option<Download>,
@@ -239,21 +242,35 @@ impl Run {
     /// Fetches the skippable parts of an episode in the background, so neither the start nor
     /// the next progress report waits for it.
     fn look_up_segments(&self, index: usize) {
-        if !self.core.inner.config().player.skips_anything() {
+        let player = self.core.inner.config().player;
+        if !player.skips_anything() {
             return;
         }
         let client = self.jellyfin.client.clone();
         let session = self.session.clone();
-        let id = self.queue[index].id.clone();
+        let entry = &self.queue[index];
+        let id = entry.id.clone();
+        let online = player
+            .skip_times_online
+            .then(|| SkipQuery::new(&self.item, entry.season, entry.number, entry.runtime_secs))
+            .flatten();
+        let inner = Arc::clone(&self.core.inner);
         tokio::spawn(async move {
-            let segments = match client.segments(&id).await {
-                Ok(segments) if segments.is_empty() => return,
-                Ok(segments) => segments,
-                Err(error) => {
-                    tracing::warn!(%error, "could not fetch the skippable parts");
-                    return;
-                }
-            };
+            let mut segments = client.segments(&id).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not fetch the skippable parts from Jellyfin");
+                vec![]
+            });
+            if segments.is_empty()
+                && let Some(query) = online
+            {
+                segments = inner.skip_times(query).await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not fetch the skippable parts from TheIntroDB");
+                    vec![]
+                });
+            }
+            if segments.is_empty() {
+                return;
+            }
             if let Err(error) = session.set_segments(index, segments).await {
                 tracing::debug!(%error, "playback ended before its skippable parts arrived");
             }
@@ -455,6 +472,7 @@ impl Core {
                 season: 1,
                 number: 1,
                 title: item.name.clone(),
+                runtime_secs: item.runtime_secs,
                 resume_secs: (!played && position > 0).then_some(position as f64),
                 local: local.remove(&item.id),
             }]);
@@ -499,6 +517,7 @@ impl Core {
                     "{} S{:02}E{:02} - {}",
                     item.name, e.season_number, e.number, e.name
                 ),
+                runtime_secs: e.runtime_secs,
                 resume_secs: (!e.played && e.position_secs > 0).then_some(e.position_secs as f64),
                 local: local.remove(&e.id),
             })
