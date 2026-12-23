@@ -47,6 +47,8 @@ const POSITION_INTERVAL: Duration = Duration::from_secs(1);
 const EVENT_BUFFER: usize = 256;
 /// Distance of the skip button from the bottom, clear of the seek bar and its buttons.
 const SKIP_BOTTOM: f32 = 116.0;
+/// Distance of a toast from the bottom while the player is open, clear of the skip button.
+pub const TOAST_BOTTOM: f32 = SKIP_BOTTOM + 60.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {

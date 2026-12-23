@@ -854,9 +854,14 @@ impl App {
 
     fn toast_view(&self) -> Option<Element<'_, Message>> {
         let (message, ok, _) = self.toast.as_ref()?;
+        let bottom = if self.video.is_active() {
+            video::TOAST_BOTTOM
+        } else {
+            84.0
+        };
         Some(
             iced::widget::bottom_right(ui::toast(message, *ok))
-                .padding(iced::padding::bottom(84).right(theme::S5))
+                .padding(iced::padding::bottom(bottom).right(theme::S5))
                 .into(),
         )
     }
