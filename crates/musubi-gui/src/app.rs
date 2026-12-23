@@ -861,26 +861,23 @@ impl App {
         )
     }
 
+    /// Dialogs and the toast lie over the page in a stack that is always there. Wrapping the
+    /// page only while one shows would reset its widget state, scroll position included.
     pub fn view(&self) -> Element<'_, Message> {
         if self.video.is_active() {
-            let player = video::view(self);
-            return match self.toast_view() {
-                Some(toast) => stack![player, toast].into(),
-                None => player,
-            };
+            return stack![video::view(self)]
+                .push(self.toast_view())
+                .width(Fill)
+                .height(Fill)
+                .into();
         }
-        let shell: Element<'_, Message> = row![
+        let shell = row![
             self.navigation(),
             container(self.page_view()).width(Fill).height(Fill)
         ]
-        .align_y(Center)
-        .into();
-        let mut layered = anilist::with_modal(self, shell);
-        layered = mapping::with_modal(self, layered);
-        layered = updates::with_modal(self, layered);
-        if self.help {
-            layered = ui::modal(
-                layered,
+        .align_y(Center);
+        let help = self.help.then(|| {
+            ui::modal(
                 "Keyboard shortcuts",
                 460.0,
                 column![
@@ -889,15 +886,18 @@ impl App {
                 ]
                 .spacing(theme::S4)
                 .into(),
-            );
-        }
-        if let Some(state) = &self.setup {
-            layered = setup::with_modal(self, state, layered);
-        }
-        match self.toast_view() {
-            Some(toast) => stack![layered, toast].into(),
-            None => layered,
-        }
+            )
+        });
+        stack![shell]
+            .push(anilist::dialog(self))
+            .push(mapping::dialog(self))
+            .push(updates::dialog(self))
+            .push(help)
+            .push(self.setup.as_ref().map(|state| setup::dialog(self, state)))
+            .push(self.toast_view())
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 }
 
@@ -1033,6 +1033,40 @@ mod tests {
         assert!(before.is_some());
         let _ = app.update(Message::Navigate(Page::Settings));
         assert_ne!(scroll_depth(&app), before);
+    }
+
+    #[tokio::test]
+    async fn dialogs_and_toasts_leave_the_page_behind_them_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Settings;
+        app.setup = None;
+        app.toast = None;
+        let mut tree = Tree::new(app.view());
+        // Every widget that gets replaced loses its tag's state, so marking the page's
+        // scroll area shows whether it survives.
+        fn first_scroll(tree: &mut Tree) -> Option<&mut Tree> {
+            if tree.tag == Tree::new(ui::scroll::<Message>(text(""))).tag {
+                return Some(tree);
+            }
+            tree.children.iter_mut().find_map(first_scroll)
+        }
+        first_scroll(&mut tree).unwrap().state = tree::State::new(42_u8);
+        let kept = |tree: &mut Tree| {
+            matches!(&first_scroll(tree).unwrap().state,
+                tree::State::Some(state) if state.downcast_ref::<u8>() == Some(&42))
+        };
+
+        app.toast("Saved", true);
+        tree.diff(app.view());
+        assert!(kept(&mut tree), "a toast appears");
+        app.help = true;
+        tree.diff(app.view());
+        assert!(kept(&mut tree), "a dialog opens under the toast");
+        app.toast = None;
+        app.help = false;
+        tree.diff(app.view());
+        assert!(kept(&mut tree), "both are gone");
     }
 
     #[tokio::test]

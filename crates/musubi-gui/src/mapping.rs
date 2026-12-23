@@ -896,11 +896,9 @@ fn edit_body<'a>(form: &'a MappingForm, error: Option<&'a str>) -> Column<'a, Ms
     )
 }
 
-pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, Message> {
-    let Some(modal) = &app.mapping.modal else {
-        return base;
-    };
-    match modal {
+/// The open matching dialog, to be laid over the page.
+pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
+    Some(match app.mapping.modal.as_ref()? {
         Modal::Change {
             item,
             scope,
@@ -912,7 +910,6 @@ pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, M
             follow,
             error,
         } => ui::modal(
-            base,
             &item.name,
             560.0,
             Element::from(change_body(
@@ -936,12 +933,11 @@ pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, M
             form,
             error,
         } => ui::modal(
-            base,
             &original.title,
             460.0,
             Element::from(edit_body(form, error.as_deref())).map(Message::Mapping),
         ),
-    }
+    })
 }
 
 #[cfg(test)]

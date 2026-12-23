@@ -826,9 +826,8 @@ pub fn empty_state<'a, M: 'a>(glyph: Icon, title: &'a str, hint: &'a str) -> Ele
     .into()
 }
 
-/// Puts a dialog in the middle of the page and blocks everything behind it.
+/// A layer with a dialog in the middle that blocks everything behind it.
 pub fn modal<'a, M: 'a>(
-    base: Element<'a, M>,
     title: impl text::IntoFragment<'a>,
     width: f32,
     body: Element<'a, M>,
@@ -849,7 +848,7 @@ pub fn modal<'a, M: 'a>(
     .max_height(780)
     .padding(S5)
     .style(theme::dialog);
-    stack![base, opaque(center(dialog).padding(S5).style(theme::dim))].into()
+    opaque(center(dialog).padding(S5).style(theme::dim))
 }
 
 pub fn spacer() -> Space {

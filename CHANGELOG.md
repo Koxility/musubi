@@ -14,6 +14,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 - **Going back keeps your place.** Closing a title page returns to where you had scrolled in the Library, on Home, on the AniList page and in Downloads, instead of to the top. The same goes for leaving the player.
 - **A click on the open page in the sidebar goes back to its top**, as it was meant to.
+- **Dialogs and messages leave the page where it is.** Opening the entry editor, the shortcut list or another dialog no longer scrolls the page behind it to the top, and neither does a message such as *Settings saved*.
 
 ## [0.6.0] - 2026-12-05
 

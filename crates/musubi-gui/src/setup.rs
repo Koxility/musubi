@@ -396,12 +396,8 @@ fn steps<'a>(current: u8) -> Element<'a, Msg> {
     bar.into()
 }
 
-/// Legt die Einrichtung über die App.
-pub fn with_modal<'a>(
-    app: &'a App,
-    state: &'a State,
-    base: Element<'a, Message>,
-) -> Element<'a, Message> {
+/// The setup wizard, to be laid over the page.
+pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
     let auth = &app.auth;
     let mut body = match state.step {
         Step::Jellyfin => jellyfin_step(state, auth),
@@ -445,7 +441,6 @@ pub fn with_modal<'a>(
     ]
     .spacing(theme::S4);
     ui::modal(
-        base,
         "Set up Musubi",
         600.0,
         Element::from(body).map(Message::Setup),

@@ -1524,12 +1524,9 @@ fn lists_body(dialog: &ListsDialog) -> iced::widget::Column<'_, Msg> {
     .spacing(theme::S4)
 }
 
-/// Legt den offenen AniList-Dialog über die Seite.
-pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, Message> {
-    let Some(modal) = &app.anilist.modal else {
-        return base;
-    };
-    let (title, width, body) = match modal {
+/// The open AniList dialog, to be laid over the page.
+pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
+    let (title, width, body) = match app.anilist.modal.as_ref()? {
         Modal::Editor(editor) => ("Edit entry", 640.0, editor_body(app, editor)),
         Modal::Add(dialog) => (
             if dialog.kind == MediaKind::Anime {
@@ -1550,12 +1547,11 @@ pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, M
             lists_body(dialog),
         ),
     };
-    ui::modal(
-        base,
+    Some(ui::modal(
         title,
         width,
         Element::from(body).map(Message::AniList),
-    )
+    ))
 }
 
 #[cfg(test)]
