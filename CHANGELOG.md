@@ -4,6 +4,8 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Added
 
 - **Skip intros, recaps and credits.** While such a part plays, the player shows a button that jumps past it; `S` does the same. At the end of an episode it says *Next episode* and counts the one you leave as watched, unless a scene follows the credits. *Settings* has the choice between off, a button and skipping automatically for each of the three. The times come from Jellyfin 10.10 or newer, where a plugin such as Intro Skipper detects them.
@@ -176,6 +178,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.7.0]: https://github.com/Koxility/musubi/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Koxility/musubi/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Koxility/musubi/releases/tag/v0.5.0
 [0.4.2]: https://github.com/Koxility/musubi/releases/tag/v0.4.2
