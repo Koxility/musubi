@@ -802,7 +802,9 @@ impl App {
         let content = if self.view_epoch.is_multiple_of(2) {
             content
         } else {
-            container(content).width(Fill).height(Fill).into()
+            // A column, not a container: containers pass their content's state through and
+            // add no depth.
+            column![content].width(Fill).height(Fill).into()
         };
         let veil = 1.0 - theme::fade_in(self.frame.saturating_duration_since(self.view_changed_at));
         stack![
@@ -917,6 +919,7 @@ mod tests {
         })
     }
 
+    use iced::advanced::widget::{Tree, tree};
     use musubi_core::domain::{ItemKind, LibraryItem};
     use musubi_core::{CoreOptions, Paths};
 
@@ -1008,6 +1011,28 @@ mod tests {
         // Seitenwechsel bei offener Detailseite ist ein einziger Wechsel, kein doppelter.
         let _ = app.update(Message::Navigate(Page::Home));
         assert!(changed(&app), "switching the page");
+    }
+
+    #[tokio::test]
+    async fn opening_the_same_page_again_drops_its_widget_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Settings;
+        fn tags(tree: &Tree, depth: usize) -> Vec<(usize, tree::Tag)> {
+            let below = tree.children.iter().flat_map(|t| tags(t, depth + 1));
+            std::iter::once((depth, tree.tag)).chain(below).collect()
+        }
+        let scroll_depth = |app: &App| {
+            let scrollable = Tree::new(ui::scroll::<Message>(text("")));
+            tags(&Tree::new(app.page_view()), 0)
+                .into_iter()
+                .find(|(_, tag)| *tag == scrollable.tag)
+                .map(|(depth, _)| depth)
+        };
+        let before = scroll_depth(&app);
+        assert!(before.is_some());
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert_ne!(scroll_depth(&app), before);
     }
 
     #[tokio::test]
