@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use musubi_domain::{ListEntry, MediaKind, Viewer};
+use musubi_domain::{ListEntry, MediaKind, Segment, Viewer};
 use musubi_player::{PlayerBackend, PlayerError, SessionHandle};
 use musubi_store::{Config, Db, Paths, SecretKey, SecretStore, open_secret_store};
 use tokio::sync::{Notify, broadcast};
@@ -61,6 +61,9 @@ pub(crate) struct Inner {
     pub anilist_endpoint: Option<String>,
     pub update_endpoint: Option<String>,
     pub install_kind: Option<crate::updates::InstallKind>,
+    pub skip_times_endpoint: Option<String>,
+    /// Answers of TheIntroDB, kept until the app closes.
+    pub skip_times: Mutex<HashMap<crate::skip_times::SkipQuery, Vec<Segment>>>,
     pub http: reqwest::Client,
 }
 
@@ -78,6 +81,8 @@ pub struct CoreOptions {
     /// Stands in for GitHub in the update check: serves `/releases/latest` and
     /// `/aur/<package>/PKGBUILD`.
     pub update_endpoint: Option<String>,
+    /// Stands in for TheIntroDB: serves `/media`.
+    pub skip_times_endpoint: Option<String>,
     /// Treats this copy as installed that way instead of looking at the running binary.
     pub install_kind: Option<crate::updates::InstallKind>,
 }
@@ -256,6 +261,8 @@ impl Core {
             anilist_endpoint: options.anilist_endpoint,
             update_endpoint: options.update_endpoint,
             install_kind: options.install_kind,
+            skip_times_endpoint: options.skip_times_endpoint,
+            skip_times: Mutex::new(HashMap::new()),
             http,
         });
 

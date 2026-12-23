@@ -8,7 +8,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/Koxility/musubi?label=release&color=3b82f6)](https://github.com/Koxility/musubi/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__green)
+![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-green)
 ![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-green)
 
 [Install](#installation) · [Getting started](#getting-started) · [Using Musubi](#using-musubi) · [Configuration](#configuration) · [Documentation](#documentation)
@@ -24,17 +24,19 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - A home screen with what to continue, what is next up and what was added recently.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
+- A button to skip intros, recaps and credits, or skipping them automatically.
 
 **Track** — everything around AniList, marked teal.
 
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
+- A desktop notification when a new episode of a title you watch has aired.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
+- A profile page with your statistics: time watched, scores, genres, formats and release years.
 
 **Offline** — your own Jellyfin titles on this computer.
 
 - Download a movie, a season or single episodes from the title page. An interrupted download continues where it stopped, every finished file is checked against its size and keeps a checksum for later checks, and downloads stay within a size limit and leave 2 GB free on the drive.
-- A profile page with your statistics: time watched, scores, genres, formats and release years.
 
 **Connect** — the knot between the two.
 
@@ -121,7 +123,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 Start Musubi from your application launcher or with `musubi`. A short setup wizard walks you through three steps. You can skip any of them and run the wizard again under *Settings → Run setup again*.
 
-1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. An API key works too.
+1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. Or click *Use Quick Connect* and approve the code in a Jellyfin app you are already logged in to. An API key works too.
 2. **AniList.** Click *Log in with AniList*. Your browser opens AniList; approve Musubi there and you are logged in. AniList issues a token that is personal to your account, and there is nothing to copy or paste.
 3. **Sync.** Choose whether finished episodes update AniList automatically.
 
@@ -177,6 +179,14 @@ A downloaded episode or movie plays from disk, from its title page or with the p
 
 Your Jellyfin user needs the permission *Allow media downloading*, which an administrator sets under *Users*. Without it, Musubi says so instead of downloading.
 
+### Skipping intros and credits
+
+While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Sync and player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
+
+The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
+
+When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* in *Settings* switches this off. If neither source has times, no button appears.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -188,6 +198,7 @@ Your Jellyfin user needs the permission *Allow media downloading*, which an admi
 | `Space` / `Ctrl+P` | Play / pause |
 | `←` / `→` | Seek 10 s (in the player) |
 | `F` / `M` | Fullscreen / mute (in the player) |
+| `S` | Skip the intro, recap or credits (in the player) |
 | `Ctrl+.` / `Ctrl+,` | Next / previous episode |
 | `Ctrl+J` / `Ctrl+K` | Cycle subtitles / audio track |
 | `F1` | Show all shortcuts |
@@ -224,6 +235,13 @@ watched_threshold = 0.85    # an episode counts as watched at 85 %
 
 [player]
 autoplay_next = true
+skip_intro = "button"       # "off", "button" or "auto"
+skip_recap = "button"
+skip_credits = "button"
+skip_times_online = true    # ask TheIntroDB when Jellyfin has no times
+
+[notifications]
+new_episodes = true         # tell me when an episode I am waiting for has aired
 
 [secrets]
 backend = "file"            # or "secret-service" for KWallet / GNOME Keyring

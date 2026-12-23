@@ -174,10 +174,9 @@ pub fn hint(state: &State) -> Option<Element<'_, Message>> {
     }))
 }
 
-pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, Message> {
-    let Some(manual) = &app.updates.manual else {
-        return base;
-    };
+/// How to update by hand, to be laid over the page.
+pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
+    let manual = app.updates.manual.as_ref()?;
     let mut body = column![].spacing(theme::S4);
     body = match &manual.command {
         Some(command) => body
@@ -210,10 +209,9 @@ pub fn with_modal<'a>(app: &'a App, base: Element<'a, Message>) -> Element<'a, M
         ]
         .spacing(theme::S2),
     );
-    ui::modal(
-        base,
+    Some(ui::modal(
         format!("Update to Musubi {}", manual.version),
         520.0,
         body.into(),
-    )
+    ))
 }

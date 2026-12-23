@@ -411,6 +411,22 @@ pub fn play_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Skips an intro or credits: dark enough to read on any picture, a bright edge on hover.
+pub fn skip_button(_: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Hovered | button::Status::Pressed => flat(
+            alpha(Color::BLACK, 0.85),
+            ON_VIDEO,
+            outlined(ON_VIDEO, RADIUS),
+        ),
+        _ => flat(
+            alpha(Color::BLACK, 0.65),
+            ON_VIDEO,
+            outlined(white(0.22), RADIUS),
+        ),
+    }
+}
+
 /// Play button on a thumbnail.
 pub fn play_overlay(_: &Theme, status: button::Status) -> button::Style {
     inverted(status, PILL)

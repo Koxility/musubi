@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use musubi_anilist::oauth;
 use musubi_domain::Viewer;
-use musubi_jellyfin::Client as JellyfinClient;
+use musubi_jellyfin::{Client as JellyfinClient, QuickConnectCode};
 use musubi_store::SecretKey;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -13,6 +13,21 @@ use crate::{Core, CoreError, CoreEvent, Result, Service};
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const EXPIRY_WARNING_DAYS: i64 = 14;
+const QUICK_CONNECT_POLL: Duration = Duration::from_secs(2);
+
+/// A Jellyfin login by code that waits for the user to approve it elsewhere.
+#[derive(Debug, Clone)]
+pub struct QuickConnect {
+    client: JellyfinClient,
+    code: QuickConnectCode,
+}
+
+impl QuickConnect {
+    /// What the user enters in a Jellyfin app they are logged in to.
+    pub fn code(&self) -> &str {
+        &self.code.code
+    }
+}
 
 impl Core {
     async fn finish_jellyfin_login(
@@ -50,6 +65,31 @@ impl Core {
         let client = JellyfinClient::new(url, Inner::identity(&self.inner.device_id))?;
         client.check_server().await?;
         let auth = client.authenticate(user, password).await?;
+        self.finish_jellyfin_login(client, auth.token, auth.user_id, auth.user_name)
+            .await
+    }
+
+    /// Asks the server for a Quick Connect code to show.
+    pub async fn start_quick_connect(&self, url: &str) -> Result<QuickConnect> {
+        let client = JellyfinClient::new(url, Inner::identity(&self.inner.device_id))?;
+        client.check_server().await?;
+        let code = client.quick_connect_start().await?;
+        Ok(QuickConnect { client, code })
+    }
+
+    /// Waits until the user approves the code and logs in. Dropping the future gives up.
+    pub async fn finish_quick_connect(&self, login: QuickConnect) -> Result<String> {
+        let QuickConnect { client, code } = login;
+        let approved = async {
+            while !client.quick_connect_approved(&code.secret).await? {
+                tokio::time::sleep(QUICK_CONNECT_POLL).await;
+            }
+            Ok::<_, musubi_jellyfin::Error>(())
+        };
+        tokio::time::timeout(LOGIN_TIMEOUT, approved)
+            .await
+            .map_err(|_| musubi_jellyfin::Error::QuickConnectExpired)??;
+        let auth = client.quick_connect_finish(&code.secret).await?;
         self.finish_jellyfin_login(client, auth.token, auth.user_id, auth.user_name)
             .await
     }

@@ -63,6 +63,8 @@ pub struct State {
 #[derive(Debug, Clone)]
 pub enum Msg {
     WantImage(ImageKey),
+    /// The page moved.
+    Scrolled(ui::Scrolled),
     Loaded(Result<Vec<Download>, String>),
     Storage(Result<DownloadStorage, String>),
     Tab(Tab),
@@ -136,6 +138,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Loaded(Ok(downloads)) => app.downloads.downloads = downloads,
         Msg::Storage(Ok(storage)) => app.downloads.storage = Some(storage),
         Msg::Loaded(Err(error)) | Msg::Storage(Err(error)) => app.toast(error, false),
+        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Tab(tab) => {
             app.downloads.tab = tab;
             app.view_changed();
@@ -667,7 +670,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         bottom: theme::S6,
         left: ui::PAGE_PADDING,
     });
-    let page: Element<'_, Msg> = ui::scroll(body);
+    let page: Element<'_, Msg> = ui::remembered_scroll(ui::PAGE_SCROLL, body, Msg::Scrolled);
     page.map(Message::Downloads)
 }
 

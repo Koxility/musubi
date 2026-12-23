@@ -2,11 +2,15 @@
 
 use iced::widget::{column, container, row, slider, text};
 use iced::{Center, Element, Fill, Task};
-use musubi_core::Config;
+use musubi_core::domain::SegmentKind;
+use musubi_core::{Config, PlayerConfig, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
-use crate::{logo, setup, theme, ui, updates};
+use crate::{logo, quick_connect, setup, theme, ui, updates};
+
+/// Whoever answers the online lookup of skip times.
+const SKIP_TIMES_URL: &str = "https://theintrodb.org";
 
 #[derive(Default)]
 pub struct State {
@@ -14,10 +18,12 @@ pub struct State {
     user: String,
     password: String,
     api_key: String,
+    quick: quick_connect::State,
     anilist: anilist_login::State,
     auto_sync: bool,
     threshold: f64,
-    autoplay: bool,
+    player: PlayerConfig,
+    notify: bool,
 }
 
 impl State {
@@ -35,13 +41,15 @@ impl State {
         self.anilist.reload(config);
         self.auto_sync = config.sync.auto_sync;
         self.threshold = config.sync.watched_threshold * 100.0;
-        self.autoplay = config.player.autoplay_next;
+        self.player = config.player;
+        self.notify = config.notifications.new_episodes;
     }
 
     fn apply(&self, config: &mut Config) {
         config.sync.auto_sync = self.auto_sync;
         config.sync.watched_threshold = self.threshold / 100.0;
-        config.player.autoplay_next = self.autoplay;
+        config.player = self.player;
+        config.notifications.new_episodes = self.notify;
         config.anilist.client_id = self.anilist.own_client_id();
     }
 }
@@ -55,18 +63,23 @@ pub enum Edit {
     AutoSync(bool),
     Threshold(f64),
     Autoplay(bool),
+    Notify(bool),
+    Skip(SegmentKind, SkipMode),
+    SkipTimesOnline(bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     Edit(Edit),
     LoginJellyfin,
+    Quick(quick_connect::Msg),
     AniList(anilist_login::Msg),
     LogoutJellyfin,
     LogoutAniList,
     LoggedIn(Result<String, String>),
     Save,
     RunSetup,
+    OpenSkipTimes,
 }
 
 fn logged_in(result: Result<String, String>) -> Message {
@@ -85,7 +98,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::ApiKey(v) => s.api_key = v,
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
-                Edit::Autoplay(v) => s.autoplay = v,
+                Edit::Autoplay(v) => s.player.autoplay_next = v,
+                Edit::Notify(v) => s.notify = v,
+                Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
+                Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
             }
         }
         Msg::LoginJellyfin => {
@@ -101,6 +117,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 api_key: std::mem::take(&mut s.api_key),
             };
             return ui::perform(credentials.run(core), logged_in);
+        }
+        Msg::Quick(msg) => {
+            let s = &mut app.settings;
+            let (task, outcome) = quick_connect::update(&mut s.quick, &core, &s.url, msg);
+            let task = task.map(|m| Message::Settings(Msg::Quick(m)));
+            return match outcome {
+                Outcome::Nothing => task,
+                Outcome::LoggedIn(name) => Task::batch([task, Task::done(logged_in(Ok(name)))]),
+                Outcome::Failed(error) => {
+                    app.toast(error, false);
+                    task
+                }
+            };
         }
         Msg::AniList(msg) => {
             let (task, outcome) = anilist_login::update(&mut app.settings.anilist, &core, msg);
@@ -147,6 +176,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Err(error) => app.toast(error.to_string(), false),
             }
         }
+        Msg::OpenSkipTimes => {
+            if open::that_detached(SKIP_TIMES_URL).is_err() {
+                app.toast(format!("Could not open {SKIP_TIMES_URL}"), false);
+            }
+        }
         Msg::RunSetup => app.setup = Some(setup::State::new(&app.config, &app.auth)),
     }
     Task::none()
@@ -180,6 +214,57 @@ fn service_head<'a>(
 
 fn half<'a>(field: Element<'a, Msg>) -> Element<'a, Msg> {
     container(field).width(Fill).into()
+}
+
+/// What the player does with intros, recaps and credits, one row of choices each.
+fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
+    let line = |name: &'static str, kind| {
+        let choices = [
+            ("Off", SkipMode::Off),
+            ("Show a button", SkipMode::Button),
+            ("Skip automatically", SkipMode::Auto),
+        ]
+        .map(|(label, mode)| {
+            let active = player.skip_mode(kind) == mode;
+            ui::chip(
+                label,
+                active,
+                Msg::Edit(Edit::Skip(kind, mode)),
+                theme::TEXT,
+            )
+        });
+        row![
+            text(name).size(theme::T_BODY).width(90),
+            row(choices).spacing(theme::S2),
+        ]
+        .align_y(Center)
+        .into()
+    };
+    column![
+        column([
+            line("Intro", SegmentKind::Intro),
+            line("Recap", SegmentKind::Recap),
+            line("Credits", SegmentKind::Outro),
+        ])
+        .spacing(theme::S2),
+        ui::muted(
+            "The times come from your Jellyfin server (10.10 or newer), where a plugin such as \
+             Intro Skipper detects them."
+        ),
+        ui::toggle(
+            "Look up missing times online",
+            player.skip_times_online,
+            |v| Msg::Edit(Edit::SkipTimesOnline(v))
+        ),
+        row![
+            ui::muted("Asks TheIntroDB for the series, season and episode you play."),
+            ui::quiet("theintrodb.org", Msg::OpenSkipTimes),
+        ]
+        .spacing(theme::S2)
+        .align_y(Center),
+    ]
+    .spacing(theme::S2)
+    .into()
 }
 
 /// Version and git commit of this build, so bug reports are unambiguous, and the update
@@ -251,6 +336,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(theme::S2)
         .align_y(Center),
+        quick_connect::view(&s.quick).map(Msg::Quick),
     ]
     .spacing(theme::S3);
     let anilist = column![
@@ -271,9 +357,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
             s.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
         ),
-        ui::toggle("Play the next episode automatically", s.autoplay, |v| {
-            Msg::Edit(Edit::Autoplay(v))
-        }),
+        ui::toggle(
+            "Notify me when an episode I am waiting for has aired",
+            s.notify,
+            |v| Msg::Edit(Edit::Notify(v))
+        ),
+        ui::toggle(
+            "Play the next episode automatically",
+            s.player.autoplay_next,
+            |v| { Msg::Edit(Edit::Autoplay(v)) }
+        ),
+        skipping(&s.player),
         column![
             row![
                 text("Count an episode as watched at").size(theme::T_BODY),

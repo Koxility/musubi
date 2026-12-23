@@ -4,6 +4,21 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+### Added
+
+- **Skip intros, recaps and credits.** While such a part plays, the player shows a button that jumps past it; `S` does the same. At the end of an episode it says *Next episode* and counts the one you leave as watched, unless a scene follows the credits. *Settings* has the choice between off, a button and skipping automatically for each of the three. The times come from Jellyfin 10.10 or newer, where a plugin such as Intro Skipper detects them.
+- **Skip times from TheIntroDB.** When your server has no times for what you play, Musubi looks them up in this free community database. It sends the ID of the title, season, episode and runtime, nothing about you or your server. *Look up missing times online* in *Settings* switches it off.
+- **A notification when a new episode airs.** While Musubi runs, your desktop tells you as soon as an episode of a title on your AniList *Watching* list has aired. Episodes from the last 24 hours are announced at the next start. It can be switched off in *Settings*.
+- **Jellyfin Quick Connect.** Log in by approving a code in a Jellyfin app you are already logged in to, without typing your password. The button is in the setup wizard and in *Settings*.
+
+### Fixed
+
+- **Going back keeps your place.** Closing a title page returns to where you had scrolled in the Library, on Home, on the AniList page and in Downloads, instead of to the top. The same goes for leaving the player.
+- **A click on the open page in the sidebar goes back to its top**, as it was meant to.
+- **Dialogs and messages leave the page where it is.** Opening the entry editor, the shortcut list or another dialog no longer scrolls the page behind it to the top, and neither does a message such as *Settings saved*.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added
@@ -163,6 +178,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.7.0]: https://github.com/Koxility/musubi/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Koxility/musubi/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Koxility/musubi/releases/tag/v0.5.0
 [0.4.2]: https://github.com/Koxility/musubi/releases/tag/v0.4.2

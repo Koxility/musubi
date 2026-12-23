@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind,
-    resolve_episode,
+    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Segment,
+    SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -19,7 +19,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const JELLYFIN_TOKEN: &str = "jf-secret-token";
@@ -151,16 +151,21 @@ async fn core_with_player(
     Core::open(paths, options).await.unwrap()
 }
 
-/// Spielt eine Folge nach festem Ablauf ab, statt ein Video zu öffnen: Start an der
-/// Resume-Position, Pause beim ersten Umschalten, Ende beim zweiten.
+/// The segments a session was given, with the index of their playlist item.
+type SegmentLog = Arc<Mutex<Vec<(usize, Vec<Segment>)>>>;
+
+/// Plays an episode by a fixed script instead of opening a video: starts at the resume
+/// position, pauses on the first toggle and ends on the second.
 #[derive(Default)]
 struct ScriptedPlayer {
     opened: Mutex<Vec<OpenRequest>>,
+    segments: SegmentLog,
 }
 
 struct ScriptedSession {
     events: mpsc::Sender<PlayerEvent>,
     toggles: Mutex<u32>,
+    segments: SegmentLog,
 }
 
 #[async_trait]
@@ -185,6 +190,7 @@ impl PlayerBackend for ScriptedPlayer {
         let session = ScriptedSession {
             events,
             toggles: Mutex::new(0),
+            segments: Arc::clone(&self.segments),
         };
         Ok((Arc::new(session), receiver))
     }
@@ -193,6 +199,11 @@ impl PlayerBackend for ScriptedPlayer {
 #[async_trait]
 impl PlayerSession for ScriptedSession {
     async fn append(&self, _item: PlayItem) -> Result<(), PlayerError> {
+        Ok(())
+    }
+
+    async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> Result<(), PlayerError> {
+        self.segments.lock().unwrap().push((index, segments));
         Ok(())
     }
 
@@ -410,6 +421,228 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         (900, 1),
         "placeholder must be replaced"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_player_learns_which_parts_can_be_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/MediaSegments/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Items": [
+            {"Type": "Intro", "StartTicks": 600_000_000u64, "EndTicks": 1_500_000_000u64},
+        ]})))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir.path(), &anilist, Some(player.clone())).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+
+    core.play(&series(), None).await.unwrap();
+
+    segments_arrive(&player, 1).await;
+    let intro = Segment {
+        kind: SegmentKind::Intro,
+        start: 60.0,
+        end: 150.0,
+    };
+    assert_eq!(*player.segments.lock().unwrap(), vec![(0, vec![intro])]);
+}
+
+async fn segments_arrive(player: &ScriptedPlayer, count: usize) {
+    timeout(Duration::from_secs(10), async {
+        while player.segments.lock().unwrap().len() < count {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the segments never arrived");
+}
+
+/// Logs in to `jellyfin` with a scripted player and `skip_times` in the place of TheIntroDB.
+async fn skip_core(
+    dir: &Path,
+    jellyfin: &MockServer,
+    skip_times: &MockServer,
+) -> (Core, Arc<ScriptedPlayer>) {
+    let paths = Paths::under(dir).unwrap();
+    Config::default().save(&paths.config_file()).unwrap();
+    let player = Arc::new(ScriptedPlayer::default());
+    let options = CoreOptions {
+        player: Some(player.clone()),
+        skip_times_endpoint: Some(skip_times.uri()),
+        ..CoreOptions::default()
+    };
+    let core = Core::open(paths, options).await.unwrap();
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    (core, player)
+}
+
+fn series_with_tvdb_id() -> LibraryItem {
+    let mut item = series();
+    item.provider_ids.insert("Tvdb".into(), "267440".into());
+    item
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn times_missing_on_the_server_are_looked_up_online_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let skip_times = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/media"))
+        .and(query_param("tvdb_id", "267440"))
+        .and(query_param("season", "1"))
+        .and(query_param("episode", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "tvdb_id": 267440, "type": "tv", "season": 1, "episode": 1,
+            "intro": [{"start_ms": 1000, "end_ms": 3000}],
+        })))
+        .expect(1)
+        .mount(&skip_times)
+        .await;
+    let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 1).await;
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 2).await;
+
+    let intro = Segment {
+        kind: SegmentKind::Intro,
+        start: 1.0,
+        end: 3.0,
+    };
+    let expected = (0, vec![intro]);
+    assert_eq!(
+        *player.segments.lock().unwrap(),
+        vec![expected.clone(), expected]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_looked_up_online_when_jellyfin_knows_or_the_user_objects() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let skip_times = MockServer::start().await;
+    let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+    core.update_config(|c| c.player.skip_times_online = false)
+        .unwrap();
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(player.segments.lock().unwrap().is_empty());
+
+    core.update_config(|c| c.player.skip_times_online = true)
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/MediaSegments/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Items": [
+            {"Type": "Intro", "StartTicks": 600_000_000u64, "EndTicks": 1_500_000_000u64},
+        ]})))
+        .mount(&jellyfin)
+        .await;
+    core.play(&series_with_tvdb_id(), None).await.unwrap();
+    segments_arrive(&player, 1).await;
+
+    assert!(skip_times.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_lookup_is_repeated_but_an_unknown_episode_is_not() {
+    for (status, requests) in [(500, 2), (404, 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let jellyfin = mock_jellyfin().await;
+        let skip_times = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/media"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&skip_times)
+            .await;
+        let (core, player) = skip_core(dir.path(), &jellyfin, &skip_times).await;
+
+        for _ in 0..2 {
+            core.play(&series_with_tvdb_id(), None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+
+        assert_eq!(
+            skip_times.received_requests().await.unwrap().len(),
+            requests,
+            "status {status}"
+        );
+        assert!(player.segments.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_connect_logs_in_once_the_code_is_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let state = |approved| json!({"Secret": "sec", "Code": "482913", "Authenticated": approved});
+    let get = |route: &str| Mock::given(method("GET")).and(path(route));
+    get("/QuickConnect/Enabled")
+        .respond_with(ok(json!(true)))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/QuickConnect/Initiate"))
+        .respond_with(ok(state(false)))
+        .mount(&jellyfin)
+        .await;
+    // Not approved on the first look, approved on the second, unknown after that.
+    for approved in [false, true] {
+        get("/QuickConnect/Connect")
+            .and(query_param("secret", "sec"))
+            .respond_with(ok(state(approved)))
+            .up_to_n_times(1)
+            .mount(&jellyfin)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/Users/AuthenticateWithQuickConnect"))
+        .and(body_partial_json(json!({"Secret": "sec"})))
+        .respond_with(ok(
+            json!({"AccessToken": JELLYFIN_TOKEN, "User": {"Id": "u1", "Name": "eden"}}),
+        ))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+
+    let login = core.start_quick_connect(&jellyfin.uri()).await.unwrap();
+    assert_eq!(login.code(), "482913");
+    assert!(core.auth_status().jellyfin_user.is_none());
+    assert_eq!(
+        core.finish_quick_connect(login.clone()).await.unwrap(),
+        "eden"
+    );
+    assert_eq!(core.auth_status().jellyfin_user.as_deref(), Some("eden"));
+
+    // The mock no longer knows the code, like a server that let it expire.
+    let expired = core.finish_quick_connect(login).await.unwrap_err();
+    assert!(expired.to_string().contains("expired"), "{expired}");
+}
+
+#[tokio::test]
+async fn quick_connect_says_when_the_server_has_it_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Enabled"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!(false)))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+    let error = core.start_quick_connect(&jellyfin.uri()).await.unwrap_err();
+    assert!(error.to_string().contains("switched off"), "{error}");
 }
 
 #[tokio::test]

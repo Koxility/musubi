@@ -1,5 +1,6 @@
 //! Fachlogik von Musubi und die Schnittstelle für die GUI.
 
+mod airing;
 mod anilist_ops;
 mod auth;
 mod downloads;
@@ -13,10 +14,12 @@ pub mod matching;
 mod offline;
 mod outbox;
 mod playback;
+mod skip_times;
 pub mod sync;
 mod sync_ops;
 mod updates;
 
+pub use auth::QuickConnect;
 pub use downloads::{DownloadStorage, RESERVE_BYTES};
 pub use error::{CoreError, Result, Service};
 pub use events::{CoreEvent, PlaybackState};
@@ -34,6 +37,6 @@ pub use musubi_player::{
     PlayerSession, SessionHandle,
 };
 pub use musubi_store::{
-    AniListLoginFlow, Config, OutboxItem, OutboxOp, Paths, ReviewCandidate, ReviewItem,
-    SyncLogEntry, ViewConfig, ViewMode, ViewSize,
+    AniListLoginFlow, Config, OutboxItem, OutboxOp, Paths, PlayerConfig, ReviewCandidate,
+    ReviewItem, SkipMode, SyncLogEntry, ViewConfig, ViewMode, ViewSize,
 };

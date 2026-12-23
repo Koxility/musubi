@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use musubi_domain::SegmentKind;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -27,6 +28,20 @@ pub struct Config {
     pub secrets: SecretsConfig,
     pub ui: UiConfig,
     pub downloads: DownloadsConfig,
+    pub notifications: NotificationsConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// A desktop notification when an episode of a title the user watches has aired.
+    pub new_episodes: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { new_episodes: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -95,17 +110,62 @@ impl Default for SyncConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlayerConfig {
-    /// Folgeepisoden automatisch einreihen.
+    /// Queue the following episodes automatically.
     pub autoplay_next: bool,
+    pub skip_intro: SkipMode,
+    pub skip_recap: SkipMode,
+    pub skip_credits: SkipMode,
+    /// Ask TheIntroDB for the times when the Jellyfin server has none.
+    pub skip_times_online: bool,
+}
+
+/// What the player does when a part comes up that can be skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkipMode {
+    Off,
+    #[default]
+    Button,
+    Auto,
+}
+
+impl PlayerConfig {
+    /// What to do with segments of this kind.
+    pub fn skip_mode(&self, kind: SegmentKind) -> SkipMode {
+        match kind {
+            SegmentKind::Intro => self.skip_intro,
+            SegmentKind::Recap => self.skip_recap,
+            SegmentKind::Outro => self.skip_credits,
+        }
+    }
+
+    pub fn skip_mode_mut(&mut self, kind: SegmentKind) -> &mut SkipMode {
+        match kind {
+            SegmentKind::Intro => &mut self.skip_intro,
+            SegmentKind::Recap => &mut self.skip_recap,
+            SegmentKind::Outro => &mut self.skip_credits,
+        }
+    }
+
+    /// Whether any segment is of interest, so looking them up is worth a request.
+    pub fn skips_anything(&self) -> bool {
+        [self.skip_intro, self.skip_recap, self.skip_credits]
+            .iter()
+            .any(|mode| *mode != SkipMode::Off)
+    }
 }
 
 impl Default for PlayerConfig {
     fn default() -> Self {
         Self {
             autoplay_next: true,
+            skip_intro: SkipMode::default(),
+            skip_recap: SkipMode::default(),
+            skip_credits: SkipMode::default(),
+            skip_times_online: true,
         }
     }
 }
@@ -215,6 +275,13 @@ mod tests {
         assert!(!config.sync.auto_sync);
         assert_eq!(config.sync.watched_threshold, 0.85);
         assert!(config.player.autoplay_next);
+        assert_eq!(config.player.skip_intro, SkipMode::Button);
+        assert!(config.player.skip_times_online);
+
+        std::fs::write(&path, "[player]\nskip_credits = \"auto\"\n").unwrap();
+        let player = Config::load(&path).unwrap().player;
+        assert_eq!(player.skip_mode(SegmentKind::Outro), SkipMode::Auto);
+        assert_eq!(player.skip_mode(SegmentKind::Recap), SkipMode::Button);
     }
 
     #[test]

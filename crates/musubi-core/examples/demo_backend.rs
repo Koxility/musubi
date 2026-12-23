@@ -11,6 +11,8 @@
 //!
 //! With `--update` it also stands in for GitHub and announces a newer release. Point
 //! `MUSUBI_DEV_UPDATE_ENDPOINT` at the printed `UPDATE` URL to see the update button.
+//!
+//! With `--large` the library lists its shows a hundred times over, for scrolling and speed.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -300,7 +302,7 @@ fn profile_json() -> Value {
     })
 }
 
-async fn jellyfin(video: Option<PathBuf>) -> MockServer {
+async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
     let server = MockServer::start().await;
     let _ = IMAGE_BASE.set(server.uri());
     Mock::given(method("GET"))
@@ -310,6 +312,39 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
         .await;
     Mock::given(method("POST"))
         .and(path("/Users/AuthenticateByName"))
+        .respond_with(ok(
+            json!({"AccessToken": "demo-token", "User": {"Id": "demo", "Name": "demo"}}),
+        ))
+        .mount(&server)
+        .await;
+    // Quick Connect: approves its code by itself after a few seconds.
+    let started = Arc::new(Mutex::new(SystemTime::now()));
+    let state =
+        |approved: bool| ok(json!({"Secret": "demo", "Code": "482913", "Authenticated": approved}));
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Enabled"))
+        .respond_with(ok(json!(true)))
+        .mount(&server)
+        .await;
+    let start = Arc::clone(&started);
+    Mock::given(method("POST"))
+        .and(path("/QuickConnect/Initiate"))
+        .respond_with(move |_: &Request| {
+            *start.lock().unwrap() = SystemTime::now();
+            state(false)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Connect"))
+        .respond_with(move |_: &Request| {
+            let waited = started.lock().unwrap().elapsed().unwrap_or_default();
+            state(waited.as_secs() >= 6)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/Users/AuthenticateWithQuickConnect"))
         .respond_with(ok(
             json!({"AccessToken": "demo-token", "User": {"Id": "demo", "Name": "demo"}}),
         ))
@@ -365,10 +400,11 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
                 .url
                 .query_pairs()
                 .any(|(key, value)| key == "isFavorite" && value == "true");
-            let items: Vec<Value> = shows()
+            let shows: Vec<Value> = shows()
                 .into_iter()
                 .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
                 .collect();
+            let items = vec![shows; copies].concat();
             ok(json!({"TotalRecordCount": items.len(), "Items": items}))
         })
         .mount(&server)
@@ -429,6 +465,22 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
     Mock::given(method("POST")).and(path_regex("^/Items/[^/]+/PlaybackInfo$"))
         .respond_with(ok(json!({"PlaySessionId": "ps", "MediaSources": [{"Id": "ms", "SupportsDirectStream": true}]})))
         .mount(&server).await;
+    // A recap, an intro and credits, short enough to see them all in a test video of two
+    // minutes.
+    Mock::given(method("GET"))
+        .and(path_regex("^/MediaSegments/[^/]+$"))
+        .respond_with(|_: &Request| {
+            let segment = |kind, start: u64, end: u64| {
+                json!({"Type": kind, "StartTicks": start * 10_000_000, "EndTicks": end * 10_000_000})
+            };
+            ok(json!({"Items": [
+                segment("Recap", 2, 12),
+                segment("Intro", 14, 40),
+                segment("Outro", 80, 115),
+            ]}))
+        })
+        .mount(&server)
+        .await;
     Mock::given(path_regex("^/UserFavoriteItems/[^/]+$"))
         .respond_with(|request: &Request| {
             let id = request.url.path().rsplit('/').next().unwrap_or_default();
@@ -453,15 +505,40 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
         let bytes = std::fs::read(video).expect("video file is readable");
         Mock::given(method("GET"))
             .and(path_regex("^/Videos/[^/]+/stream$"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("Content-Type", "video/x-matroska")
-                    .set_body_bytes(bytes),
-            )
+            .respond_with(move |request: &Request| part_of_video(&bytes, request))
             .mount(&server)
             .await;
     }
     server
+}
+
+/// Answers `Range: bytes=N-` like Jellyfin does; the player cannot seek without it.
+fn part_of_video(bytes: &[u8], request: &Request) -> ResponseTemplate {
+    let start = request
+        .headers
+        .get("range")
+        .and_then(|range| range.to_str().ok())
+        .and_then(|range| {
+            range
+                .strip_prefix("bytes=")?
+                .split('-')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .filter(|start: &usize| *start < bytes.len());
+    let response = match start {
+        Some(start) => ResponseTemplate::new(206)
+            .insert_header(
+                "Content-Range",
+                format!("bytes {start}-{}/{}", bytes.len() - 1, bytes.len()),
+            )
+            .set_body_bytes(&bytes[start..]),
+        None => ResponseTemplate::new(200).set_body_bytes(bytes),
+    };
+    response
+        .insert_header("Accept-Ranges", "bytes")
+        .insert_header("Content-Type", "video/x-matroska")
 }
 
 async fn anilist() -> MockServer {
@@ -608,9 +685,14 @@ async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let with_login = args.iter().any(|a| a == "--login");
     let with_update = args.iter().any(|a| a == "--update");
-    args.retain(|a| a != "--login" && a != "--update");
+    let copies = if args.iter().any(|a| a == "--large") {
+        100
+    } else {
+        1
+    };
+    args.retain(|a| !["--login", "--update", "--large"].contains(&a.as_str()));
     let video = args.first().map(PathBuf::from);
-    let (jf, al) = (jellyfin(video).await, anilist().await);
+    let (jf, al) = (jellyfin(video, copies).await, anilist().await);
     println!("JELLYFIN={}", jf.uri());
     println!("ANILIST={}", al.uri());
     // Only with --update, so the app otherwise shows itself as up to date.

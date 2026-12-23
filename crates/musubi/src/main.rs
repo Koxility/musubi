@@ -184,6 +184,7 @@ fn run_gui(
     video: Option<musubi_gui::VideoLink>,
 ) -> Result<()> {
     let _enter = runtime.enter();
+    core.watch_airings();
     musubi_gui::run(core.clone(), video)?;
     runtime.block_on(async {
         let _ = core.player_command(PlayerCommand::Stop).await;

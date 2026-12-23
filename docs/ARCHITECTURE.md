@@ -41,7 +41,8 @@ The GUI is pure Rust without system toolkits like GTK and looks the same on ever
 - Library and AniList offer a grid and a list in three sizes. The choice is stored per page in `config.toml` (`[ui.library]`, `[ui.anilist]`) through `Core::update_config`.
 - Posters load only when they scroll into view. The cache files are named `*.img`, so the GUI reads them as bytes; when given a path, Iced picks the decoder by file extension.
 - Iced has no virtualized grids, so the library builds widgets for every title.
-- Iced keeps widget state such as scroll position as long as the same widget type sits at the same place in the tree. On every view change (page switch, detail page opened or closed), the nesting depth of the page alternates so that the new view starts fresh. `keyed_column` is not an option here: in Iced 0.14 it diffs equally long child lists without a type check and panics when the page type changes.
+- Iced keeps widget state such as scroll position as long as the same widget type sits at the same place in the tree. On every view change (page switch, detail page opened or closed), the nesting depth of the page alternates so that the new view starts fresh. The extra level is a `column`; a `container` would add none, because it passes its content's state through. Where the user comes back to a view, after closing a detail page or the player, the app scrolls it back: scroll areas with an ID report their position, and `App::restore_scroll` applies it to the new widgets. `keyed_column` is not an option here: in Iced 0.14 it diffs equally long child lists without a type check and panics when the page type changes.
+- Dialogs and the toast are layers in a stack in `App::view` that is always there. Wrapping the page only while a dialog is open would move it one level down and reset its state in the same way.
 - Motion runs on one frame clock: `Message::Frame` from `window::frames()`, subscribed only while something moves (`App::animating`: the sidebar, a gliding shelf, a cover or a page fading in). Every animated value is read at `App::frame`. Whoever starts a motion sets `frame` to now. The page fade is a veil over the page that is always in the tree; inserting it only while fading would reset the page's widget state.
 - Shelves on Home are dragged through raw pointer events (`home::subscription`), because the cards are buttons and capture the press before a wrapping widget sees it. A press that became a drag suppresses the click that ends it.
 
@@ -74,6 +75,7 @@ About a dozen operations do not justify a code generation step with a checked-in
 2. The Jellyfin token travels as an HTTP header set on the GStreamer source, never in the stream URL.
 3. Progress goes to Jellyfin every 10 s and on pause and seek. The next episode is queued while the current one plays, so next and previous work.
 4. Once the watched threshold (85 % by default) is reached, or at the end of the file, the sync rules apply.
+5. Once an item starts, the core asks Jellyfin for its media segments (`GET /MediaSegments/{id}`) in the background and hands intro, recap and credits to the player with `PlayerSession::set_segments`. If Jellyfin has none and `skip_times_online` is on, `skip_times.rs` asks TheIntroDB by the title's TheTVDB, TMDB or IMDb ID. Its terms allow clients to keep answers for a session only, so they stay in memory and must not go into the database. `musubi-domain::segment` decides where a skip leads. Leaving the credits for the next episode reports the current one as played to the end, whatever the watched threshold says.
 
 ### Matching
 
@@ -132,6 +134,10 @@ Every AniList write first lands in the SQLite table `outbox`, and the UI updates
 
 The rate limiter starts at the measured limit of 30 requests per minute, adopts `X-RateLimit-Limit` from every response and honors `Retry-After`.
 
+### New episodes
+
+`airing.rs` checks the local anime list every minute; `next_airing` already holds the times, so waiting costs no requests. An episode counts as due when its time has come within the last 24 hours, it is not watched yet and it was not announced before (`anilist.announced` in the cache table). The list from before the first reload and the one from the last round are checked too, because AniList moves on to the following episode the moment one airs. The notification goes straight to `org.freedesktop.Notifications` with zbus; without such a service it becomes a message inside the window. Only the GUI starts the check, never the command line.
+
 ### Downloads
 
 `musubi-core/src/downloads.rs` runs offline downloads of the user's own Jellyfin titles; the GUI only queues, pauses, removes and lists them.
@@ -189,6 +195,4 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 
 ## Possible extensions
 
-- Quick Connect as a third Jellyfin login method.
 - More trackers such as MyAnimeList or Kitsu behind a `Tracker` trait.
-- Notifications for new episodes from AniList airing data.

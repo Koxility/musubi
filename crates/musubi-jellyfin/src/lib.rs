@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use musubi_domain::{
     Episode, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Season,
-    ShelfItem,
+    Segment, ShelfItem,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
@@ -44,6 +44,10 @@ pub enum Error {
          under Users → your user → Allow media downloading."
     )]
     DownloadNotAllowed,
+    #[error("Quick Connect is switched off on this Jellyfin server. Log in with your password.")]
+    QuickConnectDisabled,
+    #[error("The Quick Connect code has expired. Start again for a new one.")]
+    QuickConnectExpired,
     #[error("{0}")]
     Other(String),
 }
@@ -64,6 +68,15 @@ pub struct AuthResult {
     pub token: SecretString,
     pub user_id: String,
     pub user_name: String,
+}
+
+/// A login by code that waits for approval.
+#[derive(Debug, Clone)]
+pub struct QuickConnectCode {
+    /// What the user enters in the other app.
+    pub code: String,
+    /// Proves that this app asked for the code. Never shown.
+    pub secret: SecretString,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,12 +340,49 @@ impl Client {
                 .json(&body),
         )
         .await?;
+        Self::auth_result(response).await
+    }
+
+    async fn auth_result(response: Response) -> Result<AuthResult> {
         let auth: AuthDto = response.json().await?;
         Ok(AuthResult {
             token: SecretString::from(auth.access_token),
             user_id: auth.user.id,
             user_name: auth.user.name,
         })
+    }
+
+    /// Starts a login by code. The user approves the code in an app they are logged in to.
+    pub async fn quick_connect_start(&self) -> Result<QuickConnectCode> {
+        let enabled: bool = self.get_json("QuickConnect/Enabled", &[]).await?;
+        if !enabled {
+            return Err(Error::QuickConnectDisabled);
+        }
+        let response = Self::send(self.request(Method::POST, "QuickConnect/Initiate")).await?;
+        let started: QuickConnectDto = response.json().await?;
+        Ok(QuickConnectCode {
+            code: started.code,
+            secret: SecretString::from(started.secret),
+        })
+    }
+
+    /// Whether the user has approved the code.
+    pub async fn quick_connect_approved(&self, secret: &SecretString) -> Result<bool> {
+        let query = [("secret", secret.expose_secret().to_owned())];
+        let found: Result<QuickConnectDto> = self.get_json("QuickConnect/Connect", &query).await;
+        match found {
+            Ok(state) => Ok(state.authenticated),
+            // The server forgets codes after a while.
+            Err(Error::Http { status: 404, .. }) => Err(Error::QuickConnectExpired),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Trades an approved code for a login.
+    pub async fn quick_connect_finish(&self, secret: &SecretString) -> Result<AuthResult> {
+        let body = json!({ "Secret": secret.expose_secret() });
+        let request = self.request(Method::POST, "Users/AuthenticateWithQuickConnect");
+        Self::auth_result(Self::send(request.json(&body)).await?).await
     }
 
     /// Sucht zum API-Key (der keinem Nutzer gehört) die Nutzer-ID über den Namen.
@@ -888,6 +938,23 @@ impl Client {
             "IsMuted": false,
             "CanSeek": true,
         })
+    }
+
+    /// The parts of an episode or movie that can be skipped. Servers before 10.10 do not know
+    /// them, and neither do servers where nothing has detected any; both give an empty list.
+    pub async fn segments(&self, item_id: &str) -> Result<Vec<Segment>> {
+        let found: Result<PagedDto<MediaSegmentDto>> = self
+            .get_json(&format!("MediaSegments/{item_id}"), &[])
+            .await;
+        match found {
+            Ok(page) => Ok(page
+                .items
+                .into_iter()
+                .filter_map(MediaSegmentDto::into_segment)
+                .collect()),
+            Err(Error::Http { status: 404, .. }) => Ok(vec![]),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn report_started(&self, report: ProgressReport<'_>) -> Result<()> {
