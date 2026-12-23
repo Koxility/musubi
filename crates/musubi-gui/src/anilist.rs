@@ -286,6 +286,8 @@ pub enum EditorEdit {
 #[derive(Debug, Clone)]
 pub enum Msg {
     WantImage(ImageKey),
+    /// The overview or a list moved.
+    Scrolled(ui::Scrolled),
     Refreshed(Result<(), String>),
     Tab(Tab),
     Search(String),
@@ -416,6 +418,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.anilist.loading = false;
             app.report(result);
         }
+        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Tab(tab) => app.anilist.tab = tab,
         Msg::Search(value) => app.anilist.search = value,
         Msg::StatusFilter(status) => app.anilist.status = status,
@@ -848,10 +851,12 @@ fn overview(app: &App) -> Element<'_, Msg> {
             )
         };
     }
-    ui::scroll(
+    ui::remembered_scroll(
+        ui::PAGE_SCROLL,
         column![overview_numbers(app), overview_sections(app)]
             .spacing(theme::S5)
             .padding(iced::padding::bottom(theme::S6)),
+        Msg::Scrolled,
     )
 }
 
@@ -1106,7 +1111,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
         body = body.push(ui::section(heading.into(), content));
     }
     let list: Element<'_, Msg> = if any {
-        ui::scroll(body)
+        ui::remembered_scroll(ui::PAGE_SCROLL, body, Msg::Scrolled)
     } else if state.list(kind).is_empty() {
         ui::empty_state(
             Icon::List,

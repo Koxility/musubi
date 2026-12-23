@@ -11,6 +11,8 @@
 //!
 //! With `--update` it also stands in for GitHub and announces a newer release. Point
 //! `MUSUBI_DEV_UPDATE_ENDPOINT` at the printed `UPDATE` URL to see the update button.
+//!
+//! With `--large` the library lists its shows a hundred times over, for scrolling and speed.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -300,7 +302,7 @@ fn profile_json() -> Value {
     })
 }
 
-async fn jellyfin(video: Option<PathBuf>) -> MockServer {
+async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
     let server = MockServer::start().await;
     let _ = IMAGE_BASE.set(server.uri());
     Mock::given(method("GET"))
@@ -365,10 +367,11 @@ async fn jellyfin(video: Option<PathBuf>) -> MockServer {
                 .url
                 .query_pairs()
                 .any(|(key, value)| key == "isFavorite" && value == "true");
-            let items: Vec<Value> = shows()
+            let shows: Vec<Value> = shows()
                 .into_iter()
                 .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
                 .collect();
+            let items = vec![shows; copies].concat();
             ok(json!({"TotalRecordCount": items.len(), "Items": items}))
         })
         .mount(&server)
@@ -608,9 +611,14 @@ async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let with_login = args.iter().any(|a| a == "--login");
     let with_update = args.iter().any(|a| a == "--update");
-    args.retain(|a| a != "--login" && a != "--update");
+    let copies = if args.iter().any(|a| a == "--large") {
+        100
+    } else {
+        1
+    };
+    args.retain(|a| !["--login", "--update", "--large"].contains(&a.as_str()));
     let video = args.first().map(PathBuf::from);
-    let (jf, al) = (jellyfin(video).await, anilist().await);
+    let (jf, al) = (jellyfin(video, copies).await, anilist().await);
     println!("JELLYFIN={}", jf.uri());
     println!("ANILIST={}", al.uri());
     // Only with --update, so the app otherwise shows itself as up to date.

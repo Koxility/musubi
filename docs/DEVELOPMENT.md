@@ -60,6 +60,8 @@ The demo serves generated artwork, anime and manga lists and profile statistics,
 cargo run -p musubi-core --example demo_backend -- --login
 ```
 
+With `--large` the library holds 600 titles instead of 6, to check scrolling and speed.
+
 ## Code layout
 
 The workspace is split into crates whose dependencies only point downwards. The GUI talks to the core and nothing else. See [ARCHITECTURE.md](ARCHITECTURE.md) for the crate diagram, the matching and sync rules, and known limitations.

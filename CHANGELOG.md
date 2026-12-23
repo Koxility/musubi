@@ -4,6 +4,10 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **Going back keeps your place.** Closing a title page returns to where you had scrolled in the Library, on Home, on the AniList page and in Downloads, instead of to the top. The same goes for leaving the player.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added

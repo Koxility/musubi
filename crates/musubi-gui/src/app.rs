@@ -1,11 +1,13 @@
 //! Hauptzustand: verbindet Seiten, Kern, Tastenkürzel und Dialoge.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use iced::animation::Easing;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::image::Handle;
+use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::{Space, button, column, container, row, stack, text};
 use iced::{Animation, Center, Color, Element, Fill, Subscription, Task, Theme};
 use musubi_core::domain::MediaKind;
@@ -150,8 +152,11 @@ pub struct App {
     /// Zählt Seitenwechsel. Asynchrone Ergebnisse von vorher dürfen die Ansicht nicht mehr
     /// umstellen, und die Seite bekommt bei jedem Wechsel frischen Widget-Zustand.
     pub nav_generation: u64,
-    /// Zählt jeden Wechsel der sichtbaren Ansicht (Seite, Detailseite auf oder zu).
+    /// Counts every change of the visible view (page, detail page opened or closed).
     view_epoch: u64,
+    /// Where the scroll areas of the current page and its detail page stand. A view that
+    /// returns has fresh widget state and is put back there.
+    scroll: HashMap<&'static str, AbsoluteOffset>,
     toast: Option<(String, bool, Instant)>,
     help: bool,
     /// Time of the last animation frame; every animated value is read at this instant.
@@ -274,6 +279,7 @@ impl App {
             now: unix_now(),
             nav_generation: 0,
             view_epoch: 0,
+            scroll: HashMap::new(),
             toast: None,
             help: false,
             frame: Instant::now(),
@@ -432,13 +438,12 @@ impl App {
         Task::none()
     }
 
-    /// Setzt die Ansicht beim Wechsel der Seite zurück, auch beim erneuten Klick auf die
-    /// aktuelle Seite: Detailseite und Dialoge schließen, Scroll-Position verwerfen.
+    /// Resets the view when the page changes, also on another click on the current page:
+    /// closes the detail page and dialogs and forgets the scroll positions.
     fn reset_view(&mut self, page: Page) {
         self.page = page;
         self.nav_generation += 1;
-        self.view_epoch += 1;
-        self.fade_view();
+        self.view_changed();
         self.library.detail = None;
         self.anilist.close_modal();
         self.mapping.close_modal();
@@ -459,7 +464,7 @@ impl App {
         }
     }
 
-    fn on_escape(&mut self) {
+    fn on_escape(&mut self) -> Task<Message> {
         if self.help {
             self.help = false;
         } else if self.updates.close_modal()
@@ -467,22 +472,52 @@ impl App {
             || self.mapping.close_modal()
         {
         } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
-            self.close_detail();
+            return self.close_detail();
         }
+        Task::none()
     }
 
-    /// Schließt die Detailseite. Die Liste dahinter bekommt frischen Widget-Zustand.
-    pub fn close_detail(&mut self) {
-        if self.library.detail.take().is_some() {
-            self.view_epoch += 1;
-            self.fade_view();
+    /// Closes the detail page. The list behind it gets fresh widget state and scrolls back
+    /// to where it was.
+    pub fn close_detail(&mut self) -> Task<Message> {
+        if self.library.detail.take().is_none() {
+            return Task::none();
         }
+        self.fresh_view();
+        self.scroll.remove(ui::DETAIL_SCROLL);
+        self.restore_scroll()
     }
 
-    /// Meldet eine neu geöffnete Ansicht, z. B. eine Detailseite.
+    /// A detail page opens at the top; the list behind it keeps its place for the way back.
+    pub fn detail_opened(&mut self) {
+        self.fresh_view();
+        self.scroll.remove(ui::DETAIL_SCROLL);
+    }
+
+    /// Another page or tab shows and starts at the top.
     pub fn view_changed(&mut self) {
+        self.fresh_view();
+        self.scroll.clear();
+    }
+
+    /// Gives the visible view fresh widget state and fades it in.
+    fn fresh_view(&mut self) {
         self.view_epoch += 1;
         self.fade_view();
+    }
+
+    /// Notes where a scroll area stands.
+    pub fn scrolled(&mut self, to: ui::Scrolled) {
+        self.scroll.insert(to.id, to.offset);
+    }
+
+    /// Scrolls the visible view back to where it was. Areas that are not on screen ignore it.
+    pub fn restore_scroll(&self) -> Task<Message> {
+        Task::batch(
+            self.scroll
+                .iter()
+                .map(|(&id, &offset)| ui::scroll_to(ui::Scrolled { id, offset })),
+        )
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -509,7 +544,7 @@ impl App {
             Message::Escape if self.video.is_active() => {
                 return video::update(self, video::Msg::Stop);
             }
-            Message::Escape => self.on_escape(),
+            Message::Escape => return self.on_escape(),
             Message::ToggleHelp => self.help = !self.help,
             Message::ToggleSidebar => {
                 let shown = !self.rail.value();
@@ -964,13 +999,39 @@ mod tests {
         };
         let _ = library::open_detail(&mut app, show());
         assert!(changed(&app), "opening the detail view");
-        app.close_detail();
+        let _ = app.close_detail();
         assert!(changed(&app), "closing the detail view");
         let _ = library::open_detail(&mut app, show());
         assert!(changed(&app));
         // Seitenwechsel bei offener Detailseite ist ein einziger Wechsel, kein doppelter.
         let _ = app.update(Message::Navigate(Page::Home));
         assert!(changed(&app), "switching the page");
+    }
+
+    #[tokio::test]
+    async fn the_list_keeps_its_place_behind_a_detail_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Library;
+        let at = |id, y| ui::Scrolled {
+            id,
+            offset: AbsoluteOffset { x: 0.0, y },
+        };
+        let scrolled = |to| Message::Library(library::Msg::Scrolled(to));
+        let _ = app.update(scrolled(at(ui::PAGE_SCROLL, 900.0)));
+
+        let _ = library::open_detail(&mut app, show());
+        let _ = app.update(scrolled(at(ui::DETAIL_SCROLL, 300.0)));
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.scroll[ui::PAGE_SCROLL].y, 900.0);
+
+        // Another title starts at the top, whatever was read in the last one.
+        let _ = library::open_detail(&mut app, show());
+        assert!(!app.scroll.contains_key(ui::DETAIL_SCROLL));
+
+        // A click in the sidebar starts over.
+        let _ = app.update(Message::Navigate(Page::Library));
+        assert!(app.scroll.is_empty());
     }
 
     #[tokio::test]

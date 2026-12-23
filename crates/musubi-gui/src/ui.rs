@@ -1,6 +1,6 @@
 //! Wiederverwendbare Bausteine der Oberfläche.
 
-use iced::widget::scrollable::{Direction, Scrollbar};
+use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar};
 use iced::widget::tooltip::Position;
 use iced::widget::{
     Column, Row, Space, button, center, column, container, image, mouse_area, opaque, pick_list,
@@ -574,7 +574,45 @@ pub fn with_progress<'a, M: 'a>(
 
 // Aufbau --------------------------------------------------------------------------------
 
-/// Senkrecht scrollender Bereich mit der schmalen Leiste der App.
+/// Scroll area of a page whose titles open a detail page.
+pub const PAGE_SCROLL: &str = "page";
+/// Scroll area of the detail page.
+pub const DETAIL_SCROLL: &str = "detail";
+
+/// Where a scroll area with an ID stands. Pages pass it on to the app, which puts the area
+/// back there when the view returns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scrolled {
+    pub id: &'static str,
+    pub offset: AbsoluteOffset,
+}
+
+/// Puts a scroll area back to where it was.
+pub fn scroll_to<M: Send + 'static>(to: Scrolled) -> Task<M> {
+    iced::widget::operation::scroll_to(to.id, to.offset)
+}
+
+/// Like [`scroll`], and reports its position, so it can be restored later.
+pub fn remembered_scroll<'a, M: 'a>(
+    id: &'static str,
+    content: impl Into<Element<'a, M>>,
+    on_scroll: fn(Scrolled) -> M,
+) -> Element<'a, M> {
+    scrollable(content)
+        .id(id)
+        .on_scroll(move |viewport| {
+            on_scroll(Scrolled {
+                id,
+                offset: viewport.absolute_offset(),
+            })
+        })
+        .width(Fill)
+        .height(Fill)
+        .style(theme::scroll)
+        .into()
+}
+
+/// Vertical scroll area with the app's narrow bar.
 pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     scrollable(content)
         .width(Fill)
@@ -607,19 +645,31 @@ pub fn section<'a, M: 'a>(
     column![title, content.into()].spacing(S3).into()
 }
 
+/// What a shelf reports to its page.
+pub struct ShelfEvents<M> {
+    /// An arrow was pressed: scroll this shelf by so many pixels.
+    pub on_step: fn(&'static str, f32) -> M,
+    /// The shelf under the pointer; the page needs it to know which shelf a drag belongs to.
+    pub on_hover: fn(Option<&'static str>) -> M,
+    pub on_scroll: fn(Scrolled) -> M,
+}
+
 /// Horizontal row of cards. It scrolls by dragging the cards, with a touchpad swipe, Shift
 /// and the mouse wheel, the thin bar below the cards, and the arrows in its header, because
-/// a plain mouse wheel only scrolls the page. `on_hover` reports the shelf under the pointer;
-/// the page needs it to know which shelf a drag belongs to.
+/// a plain mouse wheel only scrolls the page.
 pub fn shelf<'a, M: Clone + 'a>(
     title: &'a str,
     id: &'static str,
     items: Vec<Element<'a, M>>,
     padding: Padding,
     card_inset: f32,
-    on_scroll: fn(&'static str, f32) -> M,
-    on_hover: fn(Option<&'static str>) -> M,
+    events: ShelfEvents<M>,
 ) -> Element<'a, M> {
+    let ShelfEvents {
+        on_step,
+        on_hover,
+        on_scroll,
+    } = events;
     let count = items.len();
     // Cards have their own inset; their picture should still line up with the heading.
     let cards = Padding {
@@ -632,7 +682,7 @@ pub fn shelf<'a, M: Clone + 'a>(
             glyph,
             17.0,
             theme::TEXT,
-            Some(on_scroll(id, step)),
+            Some(on_step(id, step)),
             label,
             theme::ghost_button,
         )
@@ -665,6 +715,12 @@ pub fn shelf<'a, M: Clone + 'a>(
         mouse_area(
             scrollable(container(row(items).spacing(S3)).padding(cards))
                 .id(id)
+                .on_scroll(move |viewport| {
+                    on_scroll(Scrolled {
+                        id,
+                        offset: viewport.absolute_offset(),
+                    })
+                })
                 .direction(Direction::Horizontal(bar))
                 .style(theme::scroll)
                 .width(Fill)
@@ -678,10 +734,7 @@ pub fn shelf<'a, M: Clone + 'a>(
 
 /// Scrolls a shelf by `step` pixels.
 pub fn scroll_shelf<M: Send + 'static>(id: &'static str, step: f32) -> Task<M> {
-    iced::widget::operation::scroll_by(
-        id,
-        iced::widget::scrollable::AbsoluteOffset { x: step, y: 0.0 },
-    )
+    iced::widget::operation::scroll_by(id, AbsoluteOffset { x: step, y: 0.0 })
 }
 
 /// How far the arrows of a shelf scroll.

@@ -80,6 +80,8 @@ pub enum Msg {
     Opened(u64, Result<LibraryItem, String>),
     /// Scrolls a shelf sideways.
     Scroll(&'static str, f32),
+    /// The page or a shelf moved.
+    Scrolled(ui::Scrolled),
     /// The pointer entered a shelf, or left it.
     Hover(Option<&'static str>),
     Pressed,
@@ -204,6 +206,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Opened(_, Ok(_)) => {}
         Msg::Opened(_, Err(error)) => app.toast(error, false),
         Msg::Scroll(id, step) => glide(app, id, step),
+        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Hover(shelf) => {
             app.home.hovered = shelf;
             if shelf.is_none() && app.home.drag.is_none() {
@@ -466,8 +469,11 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
     let wide = |items: &'_ [ShelfItem]| -> Vec<Element<'_, Msg>> {
         items.iter().map(|i| wide_card(app, i)).collect()
     };
-    let scroll: fn(&'static str, f32) -> Msg = Msg::Scroll;
-    let hover: fn(Option<&'static str>) -> Msg = Msg::Hover;
+    let events = || ui::ShelfEvents {
+        on_step: Msg::Scroll,
+        on_hover: Msg::Hover,
+        on_scroll: Msg::Scrolled,
+    };
     if !shelves.continue_watching.is_empty() {
         content = content.push(ui::shelf(
             "Continue watching",
@@ -475,8 +481,7 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             wide(&shelves.continue_watching),
             SHELF_PADDING,
             CARD_PADDING,
-            scroll,
-            hover,
+            events(),
         ));
     }
     if !shelves.next_up.is_empty() {
@@ -486,8 +491,7 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             wide(&shelves.next_up),
             SHELF_PADDING,
             CARD_PADDING,
-            scroll,
-            hover,
+            events(),
         ));
     }
     if !shelves.latest.is_empty() {
@@ -498,11 +502,14 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             posters,
             SHELF_PADDING,
             CARD_PADDING,
-            scroll,
-            hover,
+            events(),
         ));
     }
-    ui::scroll(content.padding(iced::padding::bottom(theme::S6)))
+    ui::remembered_scroll(
+        ui::PAGE_SCROLL,
+        content.padding(iced::padding::bottom(theme::S6)),
+        Msg::Scrolled,
+    )
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {

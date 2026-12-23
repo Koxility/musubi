@@ -132,6 +132,8 @@ pub enum Msg {
     View(ViewConfig),
     Open(LibraryItem),
     CloseDetail,
+    /// The list or the detail page moved.
+    Scrolled(ui::Scrolled),
     Episodes(String, Result<Vec<EpisodeRow>, String>),
     Season(u32),
     Play(LibraryItem, Option<String>),
@@ -274,7 +276,7 @@ pub fn reload_view(app: &mut App) -> Task<Message> {
 pub fn open_detail(app: &mut App, item: LibraryItem) -> Task<Message> {
     let id = item.id.clone();
     let series = item.kind == ItemKind::Series;
-    app.view_changed();
+    app.detail_opened();
     app.library.detail = Some(Detail {
         item,
         origin: app.page,
@@ -326,7 +328,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.remember(|config| config.ui.library = view);
         }
         Msg::Open(item) => return open_detail(app, item),
-        Msg::CloseDetail => app.close_detail(),
+        Msg::CloseDetail => return app.close_detail(),
+        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Episodes(id, result) => match (&mut app.library.detail, result) {
             (Some(detail), Ok(episodes)) if detail.item.id == id => {
                 detail.loading = false;
@@ -855,7 +858,8 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
     if view.mode == ViewMode::List {
         let lines: Vec<Element<'a, Msg>> =
             rows.iter().map(|r| list_row(app, r, view.size)).collect();
-        return ui::scroll(
+        return ui::remembered_scroll(
+            ui::PAGE_SCROLL,
             container(
                 container(ui::divided(lines))
                     .padding(theme::S1)
@@ -869,6 +873,7 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
                 bottom: theme::S6,
                 left: CARD_PADDING,
             }),
+            Msg::Scrolled,
         );
     }
     responsive(move |size| {
@@ -879,11 +884,13 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
                 .spacing(GAP)
                 .into()
         });
-        ui::scroll(
+        ui::remembered_scroll(
+            ui::PAGE_SCROLL,
             column(lines)
                 .spacing(theme::S3)
                 .width(Fill)
                 .padding(iced::padding::bottom(theme::S6)),
+            Msg::Scrolled,
         )
     })
     .into()
@@ -1517,7 +1524,11 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                 .padding([0.0, ui::PAGE_PADDING]),
         );
     }
-    let page: Element<'_, Msg> = ui::scroll(body.padding(iced::padding::bottom(theme::S6)));
+    let page: Element<'_, Msg> = ui::remembered_scroll(
+        ui::DETAIL_SCROLL,
+        body.padding(iced::padding::bottom(theme::S6)),
+        Msg::Scrolled,
+    );
     page.map(Message::Library)
 }
 

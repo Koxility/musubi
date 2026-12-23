@@ -411,7 +411,7 @@ fn set_fullscreen(on: bool) -> Task<Message> {
     })
 }
 
-/// Schließt die Sitzung, nachdem das Ende des letzten Eintrags gemeldet wurde.
+/// Closes the session after the end of the last item was reported.
 fn close(app: &mut App) -> Task<Message> {
     let Some(session) = app.video.session.take() else {
         return Task::none();
@@ -419,11 +419,13 @@ fn close(app: &mut App) -> Task<Message> {
     session.emit(PlayerEvent::Exited);
     app.video.generation += 1;
     app.video.seek_preview = None;
+    // The player took the place of the page, whose scroll areas start over now.
+    let restore = app.restore_scroll();
     if app.video.fullscreen {
         app.video.fullscreen = false;
-        return set_fullscreen(false);
+        return Task::batch([restore, set_fullscreen(false)]);
     }
-    Task::none()
+    restore
 }
 
 /// Bricht die Wiedergabe ab und meldet das Ende an den Kern.
