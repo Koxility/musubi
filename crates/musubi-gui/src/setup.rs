@@ -7,7 +7,7 @@ use secrecy::SecretString;
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, Message};
-use crate::{theme, ui};
+use crate::{quick_connect, theme, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -32,6 +32,7 @@ pub struct State {
     user: String,
     password: String,
     api_key: String,
+    quick: quick_connect::State,
     anilist: anilist_login::State,
     auto_sync: bool,
     message: Option<(String, bool)>,
@@ -85,6 +86,7 @@ impl State {
             user: auth.jellyfin_user.clone().unwrap_or_default(),
             password: String::new(),
             api_key: String::new(),
+            quick: quick_connect::State::default(),
             anilist: anilist_login::State::new(config),
             auto_sync: config.sync.auto_sync,
             message: None,
@@ -113,6 +115,7 @@ pub enum Edit {
 pub enum Msg {
     Edit(Edit),
     LoginJellyfin,
+    Quick(quick_connect::Msg),
     AniList(anilist_login::Msg),
     LoggedIn(Result<String, String>),
     Back,
@@ -194,6 +197,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 api_key: std::mem::take(&mut state.api_key),
             };
             return ui::perform(credentials.run(core), logged_in);
+        }
+        Msg::Quick(msg) => {
+            state.message = None;
+            let (task, outcome) = quick_connect::update(&mut state.quick, &core, &state.url, msg);
+            let task = task.map(|m| Message::Setup(Msg::Quick(m)));
+            return match outcome {
+                Outcome::Nothing => task,
+                Outcome::LoggedIn(name) => Task::batch([task, Task::done(logged_in(Ok(name)))]),
+                Outcome::Failed(error) => {
+                    state.error(error);
+                    task
+                }
+            };
         }
         Msg::AniList(msg) => {
             let starting = matches!(
@@ -278,6 +294,7 @@ fn jellyfin_step<'a>(state: &'a State, auth: &AuthStatus) -> Column<'a, Msg> {
             None
         ),
         row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin)],
+        quick_connect::view(&state.quick).map(Msg::Quick),
     ]
     .spacing(theme::S3)
 }

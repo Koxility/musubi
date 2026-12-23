@@ -3178,6 +3178,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zbus",
 ]
 
 [[package]]

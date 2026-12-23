@@ -317,6 +317,39 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         ))
         .mount(&server)
         .await;
+    // Quick Connect: approves its code by itself after a few seconds.
+    let started = Arc::new(Mutex::new(SystemTime::now()));
+    let state =
+        |approved: bool| ok(json!({"Secret": "demo", "Code": "482913", "Authenticated": approved}));
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Enabled"))
+        .respond_with(ok(json!(true)))
+        .mount(&server)
+        .await;
+    let start = Arc::clone(&started);
+    Mock::given(method("POST"))
+        .and(path("/QuickConnect/Initiate"))
+        .respond_with(move |_: &Request| {
+            *start.lock().unwrap() = SystemTime::now();
+            state(false)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Connect"))
+        .respond_with(move |_: &Request| {
+            let waited = started.lock().unwrap().elapsed().unwrap_or_default();
+            state(waited.as_secs() >= 6)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/Users/AuthenticateWithQuickConnect"))
+        .respond_with(ok(
+            json!({"AccessToken": "demo-token", "User": {"Id": "demo", "Name": "demo"}}),
+        ))
+        .mount(&server)
+        .await;
     Mock::given(method("GET"))
         .and(path("/UserViews"))
         .respond_with(ok(

@@ -7,7 +7,7 @@ use musubi_core::{Config, PlayerConfig, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
-use crate::{logo, setup, theme, ui, updates};
+use crate::{logo, quick_connect, setup, theme, ui, updates};
 
 #[derive(Default)]
 pub struct State {
@@ -15,6 +15,7 @@ pub struct State {
     user: String,
     password: String,
     api_key: String,
+    quick: quick_connect::State,
     anilist: anilist_login::State,
     auto_sync: bool,
     threshold: f64,
@@ -67,6 +68,7 @@ pub enum Edit {
 pub enum Msg {
     Edit(Edit),
     LoginJellyfin,
+    Quick(quick_connect::Msg),
     AniList(anilist_login::Msg),
     LogoutJellyfin,
     LogoutAniList,
@@ -109,6 +111,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 api_key: std::mem::take(&mut s.api_key),
             };
             return ui::perform(credentials.run(core), logged_in);
+        }
+        Msg::Quick(msg) => {
+            let s = &mut app.settings;
+            let (task, outcome) = quick_connect::update(&mut s.quick, &core, &s.url, msg);
+            let task = task.map(|m| Message::Settings(Msg::Quick(m)));
+            return match outcome {
+                Outcome::Nothing => task,
+                Outcome::LoggedIn(name) => Task::batch([task, Task::done(logged_in(Ok(name)))]),
+                Outcome::Failed(error) => {
+                    app.toast(error, false);
+                    task
+                }
+            };
         }
         Msg::AniList(msg) => {
             let (task, outcome) = anilist_login::update(&mut app.settings.anilist, &core, msg);
@@ -299,6 +314,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(theme::S2)
         .align_y(Center),
+        quick_connect::view(&s.quick).map(Msg::Quick),
     ]
     .spacing(theme::S3);
     let anilist = column![

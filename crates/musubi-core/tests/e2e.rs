@@ -19,7 +19,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const JELLYFIN_TOKEN: &str = "jf-secret-token";
@@ -456,6 +456,71 @@ async fn the_player_learns_which_parts_can_be_skipped() {
         end: 150.0,
     };
     assert_eq!(*player.segments.lock().unwrap(), vec![(0, vec![intro])]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_connect_logs_in_once_the_code_is_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let state = |approved| json!({"Secret": "sec", "Code": "482913", "Authenticated": approved});
+    let get = |route: &str| Mock::given(method("GET")).and(path(route));
+    get("/QuickConnect/Enabled")
+        .respond_with(ok(json!(true)))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/QuickConnect/Initiate"))
+        .respond_with(ok(state(false)))
+        .mount(&jellyfin)
+        .await;
+    // Not approved on the first look, approved on the second, unknown after that.
+    for approved in [false, true] {
+        get("/QuickConnect/Connect")
+            .and(query_param("secret", "sec"))
+            .respond_with(ok(state(approved)))
+            .up_to_n_times(1)
+            .mount(&jellyfin)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/Users/AuthenticateWithQuickConnect"))
+        .and(body_partial_json(json!({"Secret": "sec"})))
+        .respond_with(ok(
+            json!({"AccessToken": JELLYFIN_TOKEN, "User": {"Id": "u1", "Name": "eden"}}),
+        ))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+
+    let login = core.start_quick_connect(&jellyfin.uri()).await.unwrap();
+    assert_eq!(login.code(), "482913");
+    assert!(core.auth_status().jellyfin_user.is_none());
+    assert_eq!(
+        core.finish_quick_connect(login.clone()).await.unwrap(),
+        "eden"
+    );
+    assert_eq!(core.auth_status().jellyfin_user.as_deref(), Some("eden"));
+
+    // The mock no longer knows the code, like a server that let it expire.
+    let expired = core.finish_quick_connect(login).await.unwrap_err();
+    assert!(expired.to_string().contains("expired"), "{expired}");
+}
+
+#[tokio::test]
+async fn quick_connect_says_when_the_server_has_it_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Enabled"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!(false)))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+    let error = core.start_quick_connect(&jellyfin.uri()).await.unwrap_err();
+    assert!(error.to_string().contains("switched off"), "{error}");
 }
 
 #[tokio::test]

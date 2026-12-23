@@ -123,7 +123,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 Start Musubi from your application launcher or with `musubi`. A short setup wizard walks you through three steps. You can skip any of them and run the wizard again under *Settings → Run setup again*.
 
-1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. An API key works too.
+1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. Or click *Use Quick Connect* and approve the code in a Jellyfin app you are already logged in to. An API key works too.
 2. **AniList.** Click *Log in with AniList*. Your browser opens AniList; approve Musubi there and you are logged in. AniList issues a token that is personal to your account, and there is nothing to copy or paste.
 3. **Sync.** Choose whether finished episodes update AniList automatically.
 

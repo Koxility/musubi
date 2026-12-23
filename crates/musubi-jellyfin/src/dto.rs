@@ -22,6 +22,14 @@ pub struct AuthDto {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+pub struct QuickConnectDto {
+    pub secret: String,
+    pub code: String,
+    pub authenticated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct UserDto {
     pub id: String,
     pub name: String,

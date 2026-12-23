@@ -14,6 +14,7 @@ mod library;
 mod logo;
 mod mapping;
 mod profile;
+mod quick_connect;
 mod settings;
 mod setup;
 mod sync;

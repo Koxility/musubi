@@ -194,5 +194,4 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 
 ## Possible extensions
 
-- Quick Connect as a third Jellyfin login method.
 - More trackers such as MyAnimeList or Kitsu behind a `Tracker` trait.

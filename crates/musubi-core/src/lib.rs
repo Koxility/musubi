@@ -18,6 +18,7 @@ pub mod sync;
 mod sync_ops;
 mod updates;
 
+pub use auth::QuickConnect;
 pub use downloads::{DownloadStorage, RESERVE_BYTES};
 pub use error::{CoreError, Result, Service};
 pub use events::{CoreEvent, PlaybackState};
