@@ -505,15 +505,40 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         let bytes = std::fs::read(video).expect("video file is readable");
         Mock::given(method("GET"))
             .and(path_regex("^/Videos/[^/]+/stream$"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("Content-Type", "video/x-matroska")
-                    .set_body_bytes(bytes),
-            )
+            .respond_with(move |request: &Request| part_of_video(&bytes, request))
             .mount(&server)
             .await;
     }
     server
+}
+
+/// Answers `Range: bytes=N-` like Jellyfin does; the player cannot seek without it.
+fn part_of_video(bytes: &[u8], request: &Request) -> ResponseTemplate {
+    let start = request
+        .headers
+        .get("range")
+        .and_then(|range| range.to_str().ok())
+        .and_then(|range| {
+            range
+                .strip_prefix("bytes=")?
+                .split('-')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .filter(|start: &usize| *start < bytes.len());
+    let response = match start {
+        Some(start) => ResponseTemplate::new(206)
+            .insert_header(
+                "Content-Range",
+                format!("bytes {start}-{}/{}", bytes.len() - 1, bytes.len()),
+            )
+            .set_body_bytes(&bytes[start..]),
+        None => ResponseTemplate::new(200).set_body_bytes(bytes),
+    };
+    response
+        .insert_header("Accept-Ranges", "bytes")
+        .insert_header("Content-Type", "video/x-matroska")
 }
 
 async fn anilist() -> MockServer {
