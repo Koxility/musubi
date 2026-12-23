@@ -8,7 +8,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/Koxility/musubi?label=release&color=3b82f6)](https://github.com/Koxility/musubi/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__green)
+![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-green)
 ![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-green)
 
 [Install](#installation) · [Getting started](#getting-started) · [Using Musubi](#using-musubi) · [Configuration](#configuration) · [Documentation](#documentation)
@@ -32,11 +32,11 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
 - A desktop notification when a new episode of a title you watch has aired.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
+- A profile page with your statistics: time watched, scores, genres, formats and release years.
 
 **Offline** — your own Jellyfin titles on this computer.
 
 - Download a movie, a season or single episodes from the title page. An interrupted download continues where it stopped, every finished file is checked against its size and keeps a checksum for later checks, and downloads stay within a size limit and leave 2 GB free on the drive.
-- A profile page with your statistics: time watched, scores, genres, formats and release years.
 
 **Connect** — the knot between the two.
 
