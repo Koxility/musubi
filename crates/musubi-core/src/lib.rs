@@ -2,6 +2,7 @@
 
 mod airing;
 mod anilist_ops;
+mod arrivals;
 mod auth;
 mod desktop;
 mod downloads;
@@ -20,6 +21,7 @@ pub mod sync;
 mod sync_ops;
 mod updates;
 
+pub use arrivals::Arrival;
 pub use auth::QuickConnect;
 pub use desktop::{Instance, TrayIcon};
 pub use downloads::{DownloadStorage, RESERVE_BYTES};

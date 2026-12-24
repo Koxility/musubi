@@ -36,11 +36,16 @@ pub struct Config {
 pub struct NotificationsConfig {
     /// A desktop notification when an episode of a title the user watches has aired.
     pub new_episodes: bool,
+    /// Another one when such an episode is on the Jellyfin server.
+    pub on_server: bool,
 }
 
 impl Default for NotificationsConfig {
     fn default() -> Self {
-        Self { new_episodes: true }
+        Self {
+            new_episodes: true,
+            on_server: true,
+        }
     }
 }
 

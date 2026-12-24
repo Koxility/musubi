@@ -430,6 +430,72 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn new_episodes_on_the_server_are_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    // What the server has, newest first: series, episode, watched.
+    let library = Arc::new(Mutex::new(vec![("s1", 1, false)]));
+    let shown = Arc::clone(&library);
+    Mock::given(method("GET"))
+        .and(path("/Items"))
+        .and(query_param("includeItemTypes", "Episode"))
+        .respond_with(move |_: &Request| {
+            let items: Vec<Value> = shown
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(series, number, played)| {
+                    let mut item = episode(&format!("{series}-{number}"), *number, *played, 0);
+                    item["SeriesId"] = json!(series);
+                    item
+                })
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({"Items": items}))
+        })
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([saved_entry(101, 1)])).await;
+    let core = core(dir.path(), &anilist).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.login_anilist_pin("anilist-token").await.unwrap();
+    core.refresh_list(MediaKind::Anime).await.unwrap();
+    core.map_manually(&series(), 101, false).await.unwrap();
+
+    assert!(core.new_arrivals().await.unwrap().is_empty(), "takes stock");
+    // Episode 4 is watched already and nobody watches the other series.
+    library.lock().unwrap().splice(
+        0..0,
+        [
+            ("other", 9, false),
+            ("s1", 4, true),
+            ("s1", 3, false),
+            ("s1", 2, false),
+        ],
+    );
+    let arrivals = core.new_arrivals().await.unwrap();
+    assert_eq!(arrivals.len(), 1, "{arrivals:?}");
+    assert_eq!(arrivals[0].series, "Show");
+    assert_eq!(
+        (arrivals[0].first.as_str(), arrivals[0].count),
+        ("S1:E2", 2)
+    );
+    assert!(core.new_arrivals().await.unwrap().is_empty(), "only once");
+
+    core.update_config(|c| c.notifications.on_server = false)
+        .unwrap();
+    library.lock().unwrap().insert(0, ("s1", 5, false));
+    assert!(core.new_arrivals().await.unwrap().is_empty());
+    core.update_config(|c| c.notifications.on_server = true)
+        .unwrap();
+    assert!(
+        core.new_arrivals().await.unwrap().is_empty(),
+        "starts afresh"
+    );
+}
+
 /// Watches the only episode of a one-episode work and returns the entry it completed, if the
 /// core says so.
 async fn finish_title(score: u32, ask: bool) -> Option<ListEntry> {

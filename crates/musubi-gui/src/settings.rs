@@ -27,6 +27,7 @@ pub struct State {
     autostart: bool,
     player: PlayerConfig,
     notify: bool,
+    notify_on_server: bool,
 }
 
 impl State {
@@ -51,6 +52,7 @@ impl State {
         self.keep_running = config.ui.keep_running;
         self.player = config.player;
         self.notify = config.notifications.new_episodes;
+        self.notify_on_server = config.notifications.on_server;
     }
 
     fn apply(&self, config: &mut Config) {
@@ -60,6 +62,7 @@ impl State {
         config.ui.keep_running = self.keep_running;
         config.player = self.player;
         config.notifications.new_episodes = self.notify;
+        config.notifications.on_server = self.notify_on_server;
         config.anilist.client_id = self.anilist.own_client_id();
     }
 }
@@ -77,6 +80,7 @@ pub enum Edit {
     KeepRunning(bool),
     Autostart(bool),
     Notify(bool),
+    NotifyOnServer(bool),
     Skip(SegmentKind, SkipMode),
     SkipTimesOnline(bool),
 }
@@ -116,6 +120,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::KeepRunning(v) => s.keep_running = v,
                 Edit::Autostart(v) => s.autostart = v,
                 Edit::Notify(v) => s.notify = v,
+                Edit::NotifyOnServer(v) => s.notify_on_server = v,
                 Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
                 Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
             }
@@ -385,6 +390,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             "Notify me when an episode I am waiting for has aired",
             s.notify,
             |v| Msg::Edit(Edit::Notify(v))
+        ),
+        ui::toggle(
+            "Notify me when it is on my Jellyfin server",
+            s.notify_on_server,
+            |v| Msg::Edit(Edit::NotifyOnServer(v))
         ),
         ui::toggle(
             "Play the next episode automatically",

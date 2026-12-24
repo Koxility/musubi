@@ -656,6 +656,33 @@ impl Client {
         Ok(Self::shelf(items))
     }
 
+    /// The episodes added last, newest first.
+    pub async fn recent_episodes(&self, user_id: &str, limit: u32) -> Result<Vec<Episode>> {
+        let page: PagedDto<ItemDto> = self
+            .get_json(
+                "Items",
+                &[
+                    ("userId", user_id.to_owned()),
+                    ("recursive", "true".to_owned()),
+                    ("includeItemTypes", "Episode".to_owned()),
+                    ("isMissing", "false".to_owned()),
+                    ("enableUserData", "true".to_owned()),
+                    ("sortBy", "DateCreated".to_owned()),
+                    ("sortOrder", "Descending".to_owned()),
+                    ("limit", limit.to_string()),
+                ],
+            )
+            .await?;
+        Ok(page
+            .items
+            .into_iter()
+            .filter_map(|mut item| {
+                let series_id = item.series_id.take()?;
+                Some(item.into_episode(&series_id))
+            })
+            .collect())
+    }
+
     /// Ein einzelnes Item, `None` wenn es keine Serie und kein Film ist.
     pub async fn item(&self, user_id: &str, item_id: &str) -> Result<Option<LibraryItem>> {
         let dto: ItemDto = self

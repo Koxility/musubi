@@ -11,7 +11,7 @@ use musubi_domain::{ListEntry, MediaKind, airing_entries};
 
 use crate::desktop::notify;
 use crate::inner::{Inner, now};
-use crate::{Core, CoreEvent, Result};
+use crate::{Core, Result};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Episodes that aired while Musubi was closed are still announced for a day.
@@ -71,14 +71,7 @@ async fn take_due(inner: &Inner, entries: &[ListEntry]) -> Result<Vec<Aired>> {
 
 async fn announce(inner: &Inner, aired: &[Aired]) {
     for Aired { episode, title, .. } in aired {
-        let body = format!("Episode {episode} has aired.");
-        if let Err(error) = notify::send(title, &body).await {
-            tracing::warn!(%error, "the desktop shows no notifications");
-            inner.emit(CoreEvent::Notice {
-                ok: true,
-                message: format!("Episode {episode} of {title} has aired"),
-            });
-        }
+        notify::announce(inner, title, &format!("Episode {episode} has aired.")).await;
     }
 }
 

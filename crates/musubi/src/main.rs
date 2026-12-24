@@ -193,6 +193,7 @@ fn run_gui(
     let _enter = runtime.enter();
     instance.serve(&core);
     core.watch_airings();
+    core.watch_arrivals();
     core.join_desktop();
     musubi_gui::run(core.clone(), video, hidden)?;
     runtime.block_on(async {

@@ -33,7 +33,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
 - After the last episode, Musubi asks for your score and shows the sequel, if there is one.
-- A desktop notification when a new episode of a title you watch has aired.
+- A desktop notification when a new episode of a title you watch has aired, and another one when it is on your server.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
 - A profile page with your statistics: time watched, scores, genres, formats and release years.
 
@@ -259,6 +259,7 @@ skip_times_online = true    # ask TheIntroDB when Jellyfin has no times
 
 [notifications]
 new_episodes = true         # tell me when an episode I am waiting for has aired
+on_server = true            # and when it is on my Jellyfin server
 
 [secrets]
 backend = "file"            # or "secret-service" for KWallet / GNOME Keyring
