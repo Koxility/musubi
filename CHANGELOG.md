@@ -4,6 +4,8 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
 ### Changed
 
 - **What's new comes from GitHub.** The window after an update shows the notes of the release on GitHub in full, instead of a shortened text built into the program.
@@ -204,6 +206,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.8.1]: https://github.com/Koxility/musubi/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Koxility/musubi/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Koxility/musubi/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Koxility/musubi/releases/tag/v0.6.0
