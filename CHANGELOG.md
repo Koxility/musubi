@@ -7,6 +7,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 ### Added
 
 - **Media keys and media controls.** The media keys of your keyboard or headphones pause, continue and switch episodes. Your desktop's media controls show the episode with its cover and can seek.
+- **The screen stays on while you watch.** Musubi asks your desktop not to lock or blank the screen while a video plays. Paused, it may do so again.
 
 ## [0.7.0] - 2026-12-23
 

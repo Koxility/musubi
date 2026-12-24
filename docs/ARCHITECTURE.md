@@ -82,6 +82,7 @@ About a dozen operations do not justify a code generation step with a checked-in
 `musubi-core/src/desktop/` holds what talks to the desktop over D-Bus. `Core::join_desktop` starts it for a running window; commands such as `musubi sync` stay off the bus. Each part listens to `CoreEvent`s, and gives up quietly when the desktop lacks the service.
 
 - `mpris.rs` offers media controls while something plays. The cover is a file from the image cache, because the server's address would carry the login token. Between the position reports it counts on by itself, and announces a jump only when a report is off by more than two seconds.
+- `inhibit.rs` asks the screen saver service to keep the screen on while a video plays and not while it is paused.
 
 ### Matching
 
