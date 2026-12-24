@@ -23,6 +23,7 @@ mod theme;
 mod ui;
 mod updates;
 mod video;
+mod whats_new;
 mod window;
 
 use anyhow::Context;

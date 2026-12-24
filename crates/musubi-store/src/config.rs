@@ -225,7 +225,7 @@ pub struct ViewConfig {
     pub size: ViewSize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     /// The guided setup was completed or dismissed on purpose.
@@ -239,6 +239,8 @@ pub struct UiConfig {
     pub keep_running: bool,
     /// The user was told about that once.
     pub background_explained: bool,
+    /// The version whose news the user has seen, such as `0.8.0`.
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -253,6 +255,7 @@ impl Default for UiConfig {
             sidebar_collapsed: false,
             keep_running: true,
             background_explained: false,
+            last_seen_version: None,
         }
     }
 }

@@ -7,7 +7,7 @@ use musubi_core::{Config, PlayerConfig, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
-use crate::{logo, quick_connect, setup, theme, ui, updates, window};
+use crate::{logo, quick_connect, setup, theme, ui, updates, whats_new, window};
 
 /// Whoever answers the online lookup of skip times.
 const SKIP_TIMES_URL: &str = "https://theintrodb.org";
@@ -315,6 +315,7 @@ fn about(app: &App) -> Element<'_, Message> {
         ui::spacer(),
         fact("Version", VERSION),
         fact("Commit", COMMIT),
+        ui::quiet("What's new", Message::WhatsNew(whats_new::Msg::Open)),
         updates::action(&app.updates),
     ]
     .spacing(theme::S4)

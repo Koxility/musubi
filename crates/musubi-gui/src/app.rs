@@ -19,7 +19,7 @@ use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
     anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
-    theme, updates, video, window,
+    theme, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -129,6 +129,7 @@ pub enum Message {
     Update(updates::Msg),
     Finished(finished::Msg),
     Window(window::Msg),
+    WhatsNew(whats_new::Msg),
     Video(video::Msg),
     Player(PlayerCommand),
 }
@@ -152,6 +153,7 @@ pub struct App {
     pub window: Option<iced::window::Id>,
     pub updates: updates::State,
     pub finished: finished::State,
+    pub whats_new: whats_new::State,
     pub video: video::State,
     video_link: Option<video::VideoLink>,
     pub now: i64,
@@ -275,6 +277,10 @@ impl App {
             .then(|| setup::State::new(&config, &auth));
         let mut app = Self {
             page,
+            whats_new: whats_new::State::after_start(
+                config.ui.last_seen_version.as_deref(),
+                setup.is_some(),
+            ),
             setup,
             window: None,
             video: video::State::default(),
@@ -305,6 +311,10 @@ impl App {
             config,
             core,
         };
+        if app.setup.is_some() {
+            // The setup is news enough; the next update has something to compare with.
+            whats_new::note_version(&mut app);
+        }
         app.anilist.view = app.config.ui.anilist;
         app.library.view = app.config.ui.library;
         if video.is_none() {
@@ -486,7 +496,8 @@ impl App {
     fn on_escape(&mut self) -> Task<Message> {
         if self.help {
             self.help = false;
-        } else if self.updates.close_modal()
+        } else if whats_new::close(self)
+            || self.updates.close_modal()
             || self.anilist.close_modal()
             || self.mapping.close_modal()
             || self.finished.close_modal()
@@ -593,6 +604,7 @@ impl App {
             Message::Update(msg) => return updates::update(self, msg),
             Message::Finished(msg) => return finished::update(self, msg),
             Message::Window(msg) => return window::update(self, msg),
+            Message::WhatsNew(msg) => return whats_new::update(self, msg),
             Message::Video(msg) => return video::update(self, msg),
             Message::Player(command) => {
                 let core = self.core.clone();
@@ -918,6 +930,7 @@ impl App {
             .push(mapping::dialog(self))
             .push(updates::dialog(self))
             .push(finished::dialog(self))
+            .push(whats_new::dialog(self))
             .push(help)
             .push(self.setup.as_ref().map(|state| setup::dialog(self, state)))
             .push(self.toast_view())
@@ -1059,6 +1072,25 @@ mod tests {
         assert!(before.is_some());
         let _ = app.update(Message::Navigate(Page::Settings));
         assert_ne!(scroll_depth(&app), before);
+    }
+
+    #[tokio::test]
+    async fn an_update_shows_what_is_new_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = app(dir.path()).await;
+        assert!(first.setup.is_some());
+        let core = first.core;
+        let start = || App::boot(core.clone(), None, false).0;
+        core.update_config(|c| c.ui.setup_completed = true).unwrap();
+        assert!(!whats_new::close(&mut start()), "a new installation");
+
+        core.update_config(|c| c.ui.last_seen_version = None)
+            .unwrap();
+        let mut updated = start();
+        assert!(whats_new::dialog(&updated).is_some());
+        let _ = updated.update(Message::Escape);
+        assert!(whats_new::dialog(&updated).is_none());
+        assert!(whats_new::dialog(&start()).is_none(), "not a second time");
     }
 
     #[tokio::test]

@@ -71,7 +71,7 @@ Everything is written in English: code comments, UI, docs and commit messages. O
 ## Releasing
 
 1. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo build` once, so `Cargo.lock` picks up the new version. The release workflow builds with `--locked` and fails otherwise. Set the same version as `pkgver` in `PKGBUILD`, with `pkgrel=1`; a test fails until they match.
-2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`.
+2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`. The app shows it after the update: the bold title and the first two sentences of every entry. A test fails if the section is missing.
 3. Merge to `master`, then fetch it, tag and push. Without the fetch, `origin/master` can be stale and the tag lands on an older commit; the release then fails because the version doesn't match.
 
 ```bash

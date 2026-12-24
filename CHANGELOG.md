@@ -11,6 +11,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 - **A score after the last episode.** When you finish a title that has no score yet, Musubi asks for one once the player is closed, in the scoring system of your AniList account. If there is a sequel, you can open it from there or add it to your *Planning* list. *Settings* has a switch for it.
 - **Musubi stays in the tray.** Closing the window no longer ends Musubi: downloads go on, and new episodes are announced. Click the tray icon to get the window back, or choose *Quit* in its menu. On a desktop without a tray, closing the window ends Musubi as before. *Settings* has a switch for it, and another one to start Musubi with the computer.
 - **A notification when an episode is on your server.** Musubi looks every 15 minutes for new episodes on Jellyfin and tells you about those of titles you are watching. It has its own switch in *Settings*, next to the one for episodes that have aired.
+- **What's new after an update.** The first start of a new version shows what has changed, including the versions you skipped. *What's new* at the bottom of *Settings* opens it again.
 - **The screen stays on while you watch.** Musubi asks your desktop not to lock or blank the screen while a video plays. Paused, it may do so again.
 
 ### Changed
