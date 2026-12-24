@@ -378,7 +378,7 @@ impl App {
         Task::batch([
             home::load(self),
             library::load(self),
-            library::load_choices(self),
+            library::load_libraries(self),
             anilist::load(self, MediaKind::Anime),
             mapping::load(self),
             sync::load(self),

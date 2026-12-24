@@ -5,8 +5,8 @@ mod dto;
 use std::collections::BTreeMap;
 
 use musubi_domain::{
-    Episode, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Previews,
-    Season, Segment, ShelfItem,
+    Episode, ItemKind, Library, LibraryItem, LibraryQuery, LibrarySort, Previews, Season, Segment,
+    ShelfItem,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
@@ -508,21 +508,6 @@ impl Client {
                 return Ok(out);
             }
         }
-    }
-
-    pub async fn filters(&self, user_id: &str, library_id: Option<&str>) -> Result<LibraryFilters> {
-        let mut params = vec![
-            ("userId", user_id.to_owned()),
-            ("includeItemTypes", "Series,Movie".to_owned()),
-        ];
-        if let Some(id) = library_id {
-            params.push(("parentId", id.to_owned()));
-        }
-        let dto: FiltersDto = self.get_json("Items/Filters", &params).await?;
-        Ok(LibraryFilters {
-            genres: dto.genres.unwrap_or_default(),
-            years: dto.years.unwrap_or_default(),
-        })
     }
 
     pub async fn seasons(&self, user_id: &str, series_id: &str) -> Result<Vec<Season>> {

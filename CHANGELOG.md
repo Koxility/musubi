@@ -7,6 +7,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 ### Fixed
 
 - **Jumping 10 seconds no longer starts from the beginning.** Pressing `+10` or `-10` again while the last jump was still loading counted from the start of the video. It now counts from where that jump leads, and the seek bar stays there too.
+- **The genre and year filters are filled again.** On some servers Jellyfin returned no choices, so both lists in the Library stayed empty. They now come from the titles in your library.
 
 ## [0.8.0] - 2026-12-24
 

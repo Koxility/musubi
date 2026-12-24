@@ -1,6 +1,6 @@
 //! Jellyfin-Fachtypen: Bibliotheken, Serien, Filme, Staffeln, Episoden.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -147,4 +147,19 @@ pub struct LibraryQuery {
 pub struct LibraryFilters {
     pub genres: Vec<String>,
     pub years: Vec<i32>,
+}
+
+impl LibraryFilters {
+    /// The genres and years that occur in `items`: genres by name, years newest first.
+    pub fn of<'a>(items: impl IntoIterator<Item = &'a LibraryItem>) -> Self {
+        let (mut genres, mut years) = (BTreeSet::new(), BTreeSet::new());
+        for item in items {
+            genres.extend(item.genres.iter().cloned());
+            years.extend(item.year);
+        }
+        Self {
+            genres: genres.into_iter().collect(),
+            years: years.into_iter().rev().collect(),
+        }
+    }
 }

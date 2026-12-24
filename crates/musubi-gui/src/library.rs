@@ -125,7 +125,7 @@ pub enum Filter {
 pub enum Msg {
     WantImage(ImageKey),
     Loaded(u64, Result<Vec<LibraryRow>, String>),
-    Choices(Result<(LibraryFilters, Vec<Library>), String>),
+    Libraries(Result<Vec<Library>, String>),
     SearchChanged(String),
     Search,
     Filter(Filter),
@@ -190,6 +190,11 @@ impl State {
         query != LibraryQuery::default()
     }
 
+    /// Whether the list has every title of every library.
+    fn shows_everything(&self) -> bool {
+        !self.narrowed() && !self.favorites && self.library == ALL_LIBRARIES
+    }
+
     fn query(&self) -> LibraryQuery {
         LibraryQuery {
             library_id: self
@@ -242,15 +247,14 @@ pub fn load_cached(app: &App) -> Task<Message> {
     })
 }
 
-pub fn load_choices(app: &App) -> Task<Message> {
+pub fn load_libraries(app: &App) -> Task<Message> {
     if app.auth.jellyfin_user.is_none() {
         return Task::none();
     }
     let core = app.core.clone();
-    ui::perform(
-        async move { Ok((core.filters(None).await?, core.libraries().await?)) },
-        |r| Message::Library(Msg::Choices(r)),
-    )
+    ui::perform(async move { core.libraries().await }, |r| {
+        Message::Library(Msg::Libraries(r))
+    })
 }
 
 fn load_episodes(app: &App, id: String) -> Task<Message> {
@@ -308,15 +312,17 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::WantImage(key) => return app.want_image(key),
         Msg::Loaded(generation, _) if generation < app.library.applied => {}
         Msg::Loaded(generation, Ok(rows)) => {
+            // The choices come from the titles themselves. A narrowed list lacks some, so it
+            // keeps those of the whole library.
+            if app.library.shows_everything() {
+                app.library.filters = LibraryFilters::of(rows.iter().map(|r| &r.item));
+            }
             app.library.applied = generation;
             app.library.rows = rows;
         }
         Msg::Loaded(_, Err(error)) => app.toast(error, false),
-        Msg::Choices(Ok((filters, libraries))) => {
-            app.library.filters = filters;
-            app.library.libraries = libraries;
-        }
-        Msg::Choices(Err(error)) => app.toast(error, false),
+        Msg::Libraries(Ok(libraries)) => app.library.libraries = libraries,
+        Msg::Libraries(Err(error)) => app.toast(error, false),
         Msg::SearchChanged(value) => app.library.search = value,
         Msg::Search => return load(app),
         Msg::Filter(filter) => {
@@ -1549,6 +1555,54 @@ mod tests {
         assert_eq!(query.years, vec![2023]);
         assert_eq!(query.kind, Some(ItemKind::Movie));
         assert_eq!(query.sort, LibrarySort::DateAdded);
+    }
+
+    #[tokio::test]
+    async fn the_filters_offer_what_the_library_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = musubi_core::Core::open(
+            musubi_core::Paths::under(dir.path()).unwrap(),
+            musubi_core::CoreOptions::default(),
+        )
+        .await
+        .unwrap();
+        let mut app = App::boot(core, None, false).0;
+        let row = |year, genres: &[&str]| LibraryRow {
+            item: LibraryItem {
+                id: "s1".into(),
+                kind: ItemKind::Series,
+                name: "Show".into(),
+                overview: None,
+                year,
+                status: None,
+                genres: genres.iter().map(|g| (*g).to_owned()).collect(),
+                community_rating: None,
+                runtime_secs: None,
+                provider_ids: Default::default(),
+                has_poster: false,
+                has_backdrop: false,
+                played: false,
+                unplayed_count: None,
+                position_secs: 0,
+                favorite: false,
+            },
+            mappings: vec![],
+            entry: None,
+            unsure: false,
+        };
+        let all = vec![
+            row(Some(2016), &["Fantasy", "Action"]),
+            row(Some(2023), &["Fantasy"]),
+            row(None, &[]),
+        ];
+        let _ = update(&mut app, Msg::Loaded(1, Ok(all.clone())));
+        assert_eq!(app.library.filters.genres, ["Action", "Fantasy"]);
+        assert_eq!(app.library.filters.years, [2023, 2016]);
+
+        // A narrowed list must not take the other choices away.
+        app.library.genre = "Action".into();
+        let _ = update(&mut app, Msg::Loaded(2, Ok(all[..1].to_vec())));
+        assert_eq!(app.library.filters.years, [2023, 2016]);
     }
 
     #[test]

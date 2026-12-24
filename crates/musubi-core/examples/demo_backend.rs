@@ -375,13 +375,6 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/Items/Filters"))
-        .respond_with(ok(
-            json!({"Genres": ["Adventure", "Fantasy"], "Years": [2016, 2023]}),
-        ))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
         .and(path("/UserItems/Resume"))
         .respond_with(ok(json!({"Items": [
             episode_json("s-frieren", SHOWS[0].1, 3, 7_200_000_000),
