@@ -32,6 +32,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
+- After the last episode, Musubi asks for your score and shows the sequel, if there is one.
 - A desktop notification when a new episode of a title you watch has aired.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
 - A profile page with your statistics: time watched, scores, genres, formats and release years.
@@ -240,6 +241,7 @@ loopback_port = 47823       # only used with your own client
 [sync]
 auto_sync = true
 watched_threshold = 0.85    # an episode counts as watched at 85 %
+ask_for_score = true        # after the last episode of a title without a score
 
 [player]
 autoplay_next = true

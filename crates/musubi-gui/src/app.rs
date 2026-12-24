@@ -18,8 +18,8 @@ use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, home, library, logo, mapping, profile, settings, setup, sync, theme,
-    updates, video,
+    anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
+    theme, updates, video,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -127,6 +127,7 @@ pub enum Message {
     Downloads(downloads::Msg),
     Setup(setup::Msg),
     Update(updates::Msg),
+    Finished(finished::Msg),
     Video(video::Msg),
     Player(PlayerCommand),
 }
@@ -147,6 +148,7 @@ pub struct App {
     pub downloads: downloads::State,
     pub setup: Option<setup::State>,
     pub updates: updates::State,
+    pub finished: finished::State,
     pub video: video::State,
     video_link: Option<video::VideoLink>,
     pub now: i64,
@@ -278,6 +280,7 @@ impl App {
             profile: profile::State::default(),
             downloads: downloads::State::default(),
             updates: updates::State::default(),
+            finished: finished::State::default(),
             now: unix_now(),
             nav_generation: 0,
             view_epoch: 0,
@@ -411,6 +414,7 @@ impl App {
                 received,
                 total,
             } => downloads::progress(self, &item_id, received, total),
+            CoreEvent::Finished(entry) => return finished::ask(self, *entry),
             CoreEvent::MappingsChanged => return mapping::load(self),
             CoreEvent::MatchProgress { done, total } => self.mapping.set_progress(done, total),
             CoreEvent::Notice { ok, message } => {
@@ -472,6 +476,7 @@ impl App {
         } else if self.updates.close_modal()
             || self.anilist.close_modal()
             || self.mapping.close_modal()
+            || self.finished.close_modal()
         {
         } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
             return self.close_detail();
@@ -573,6 +578,7 @@ impl App {
             Message::Downloads(msg) => return downloads::update(self, msg),
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
+            Message::Finished(msg) => return finished::update(self, msg),
             Message::Video(msg) => return video::update(self, msg),
             Message::Player(command) => {
                 let core = self.core.clone();
@@ -897,6 +903,7 @@ impl App {
             .push(anilist::dialog(self))
             .push(mapping::dialog(self))
             .push(updates::dialog(self))
+            .push(finished::dialog(self))
             .push(help)
             .push(self.setup.as_ref().map(|state| setup::dialog(self, state)))
             .push(self.toast_view())

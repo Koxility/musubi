@@ -7,6 +7,7 @@ mod anilist;
 mod anilist_login;
 mod app;
 mod downloads;
+mod finished;
 mod home;
 mod icons;
 mod images;

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Previews,
-    Segment, SegmentKind, resolve_episode,
+    EntryPatch, ItemKind, LibraryItem, ListEntry, ListStatus, Mapping, MappingSource, MediaKind,
+    Previews, Segment, SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -428,6 +428,60 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         (900, 1),
         "placeholder must be replaced"
     );
+}
+
+/// Watches the only episode of a one-episode work and returns the entry it completed, if the
+/// core says so.
+async fn finish_title(score: u32, ask: bool) -> Option<ListEntry> {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let mut entry = saved_entry(101, 0);
+    entry["media"]["episodes"] = json!(1);
+    entry["score"] = json!(score);
+    let anilist = mock_anilist(json!([entry])).await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir.path(), &anilist, Some(player.clone())).await;
+    core.update_config(|c| c.sync.ask_for_score = ask).unwrap();
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.login_anilist_pin("anilist-token").await.unwrap();
+    core.refresh_list(MediaKind::Anime).await.unwrap();
+    core.map_manually(&series(), 101, false).await.unwrap();
+    let mut events = core.subscribe();
+
+    core.play(&series(), None).await.unwrap();
+    wait_event(&mut events, |e| matches!(e, CoreEvent::Playback(_))).await;
+    for _ in 0..2 {
+        core.player_command(PlayerCommand::TogglePause)
+            .await
+            .unwrap();
+    }
+
+    let mut finished = None;
+    wait_event(&mut events, |e| {
+        if let CoreEvent::Finished(entry) = e {
+            finished = Some((**entry).clone());
+        }
+        matches!(e, CoreEvent::PlaybackEnded)
+    })
+    .await;
+    assert_eq!(core.entry_for(101).unwrap().progress, 1);
+    finished
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completing_a_title_asks_for_a_score_unless_it_has_one() {
+    let (unscored, scored, switched_off) = tokio::join!(
+        finish_title(0, true),
+        finish_title(80, true),
+        finish_title(0, false),
+    );
+    let entry = unscored.expect("the core reports the finished title");
+    assert_eq!(entry.media.id, 101);
+    assert_eq!(entry.status, ListStatus::Completed);
+    assert!(scored.is_none());
+    assert!(switched_off.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

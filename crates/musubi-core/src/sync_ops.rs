@@ -94,7 +94,16 @@ impl Core {
         }
         match resolve_episode(&mappings, season, episode) {
             Some((media_id, anilist_episode)) => {
-                self.apply_watched(media_id, anilist_episode).await?;
+                let (written, _) = self.apply_watched(media_id, anilist_episode).await?;
+                // A write that ends as "completed" is the one that completed it.
+                if written
+                    && self.inner.config().sync.ask_for_score
+                    && let Some(entry) = self.inner.entry_for(media_id)
+                    && entry.status == musubi_domain::ListStatus::Completed
+                    && entry.score_raw == 0
+                {
+                    self.inner.emit(CoreEvent::Finished(Box::new(entry)));
+                }
             }
             None => {
                 self.notice(false, format!("{} is not mapped to AniList yet", item.name))

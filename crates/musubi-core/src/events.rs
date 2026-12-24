@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use musubi_domain::MediaKind;
+use musubi_domain::{ListEntry, MediaKind};
 
 use crate::Service;
 
@@ -37,6 +37,8 @@ pub enum CoreEvent {
     },
     ListChanged(MediaKind),
     MappingsChanged,
+    /// Watching the last episode completed this entry, and it has no score yet.
+    Finished(Box<ListEntry>),
     /// Fortschritt der automatischen Zuordnung.
     MatchProgress {
         done: usize,

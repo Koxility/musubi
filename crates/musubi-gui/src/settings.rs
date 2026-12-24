@@ -22,6 +22,7 @@ pub struct State {
     anilist: anilist_login::State,
     auto_sync: bool,
     threshold: f64,
+    ask_for_score: bool,
     player: PlayerConfig,
     notify: bool,
 }
@@ -41,6 +42,7 @@ impl State {
         self.anilist.reload(config);
         self.auto_sync = config.sync.auto_sync;
         self.threshold = config.sync.watched_threshold * 100.0;
+        self.ask_for_score = config.sync.ask_for_score;
         self.player = config.player;
         self.notify = config.notifications.new_episodes;
     }
@@ -48,6 +50,7 @@ impl State {
     fn apply(&self, config: &mut Config) {
         config.sync.auto_sync = self.auto_sync;
         config.sync.watched_threshold = self.threshold / 100.0;
+        config.sync.ask_for_score = self.ask_for_score;
         config.player = self.player;
         config.notifications.new_episodes = self.notify;
         config.anilist.client_id = self.anilist.own_client_id();
@@ -63,6 +66,7 @@ pub enum Edit {
     AutoSync(bool),
     Threshold(f64),
     Autoplay(bool),
+    AskForScore(bool),
     Notify(bool),
     Skip(SegmentKind, SkipMode),
     SkipTimesOnline(bool),
@@ -99,6 +103,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
                 Edit::Autoplay(v) => s.player.autoplay_next = v,
+                Edit::AskForScore(v) => s.ask_for_score = v,
                 Edit::Notify(v) => s.notify = v,
                 Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
                 Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
@@ -356,6 +361,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             "Update AniList automatically while watching",
             s.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
+        ),
+        ui::toggle(
+            "Ask for a score when I finish a title",
+            s.ask_for_score,
+            |v| Msg::Edit(Edit::AskForScore(v))
         ),
         ui::toggle(
             "Notify me when an episode I am waiting for has aired",

@@ -582,12 +582,12 @@ fn part_of_video(bytes: &[u8], request: &Request) -> ResponseTemplate {
 
 async fn anilist() -> MockServer {
     let server = MockServer::start().await;
-    let entries = Arc::new(Mutex::new(vec![
+    let mut entries = vec![
         entry_json(1, 101, "Sousou no Frieren", 2023, 28, "CURRENT", 2),
         entry_json(2, 102, "Mob Psycho 100", 2016, 12, "COMPLETED", 12),
         entry_json(3, 103, "Kusuriya no Hitorigoto", 2023, 24, "PLANNING", 0),
         entry_json(4, 104, "Mob Psycho 100 II", 2019, 13, "CURRENT", 6),
-        entry_json(5, 105, "Bocchi the Rock!", 2022, 12, "CURRENT", 8),
+        entry_json(5, 105, "Bocchi the Rock!", 2022, 8, "CURRENT", 7),
         entry_json(6, 106, "Hunter x Hunter (2011)", 2011, 148, "PAUSED", 61),
         entry_json(7, 107, "Dungeon Meshi", 2024, 24, "CURRENT", 20),
         entry_json(8, 108, "Vinland Saga", 2019, 24, "COMPLETED", 24),
@@ -604,7 +604,10 @@ async fn anilist() -> MockServer {
         entry_json(11, 111, "Sonny Boy", 2021, 12, "DROPPED", 4),
         entry_json(12, 112, "Mushishi", 2005, 26, "PLANNING", 0),
         entry_json(13, 113, "Girls Band Cry", 2024, 13, "REPEATING", 5),
-    ]));
+    ];
+    // Not scored yet and one episode to go, so episode 8 asks for a score.
+    entries[4]["score"] = json!(0);
+    let entries = Arc::new(Mutex::new(entries));
     let manga: Vec<Value> = [
         (21, 501, "Berserk", "CURRENT", 214),
         (22, 502, "Blue Period", "CURRENT", 48),
@@ -664,6 +667,8 @@ async fn anilist() -> MockServer {
                     vec![media_json(101, "Frieren: Beyond Journey's End", 2023, 28)]
                 } else if text.contains("mob") {
                     vec![media_json(102, "Mob Psycho 100", 2016, 12)]
+                } else if text.contains("bocchi") {
+                    vec![media_json(105, "Bocchi the Rock!", 2022, 8)]
                 } else if text.contains("hunter") {
                     vec![media_json(201, "Hunter x Hunter", 1999, 62), media_json(202, "Hunter x Hunter", 2011, 148)]
                 } else {
@@ -672,8 +677,14 @@ async fn anilist() -> MockServer {
                 json!({"Page": {"media": media}})
             } else {
                 let id = vars["id"].as_i64().unwrap_or(101);
-                let mut media = media_json(id, "Demo work", 2023, 28);
-                media["relations"] = json!({"edges": []});
+                let mut media = media_json(id, "Demo work", 2023, if id == 105 { 8 } else { 28 });
+                // Finishing Bocchi the Rock! leads to a sequel that is on no list yet.
+                media["relations"] = json!({"edges": if id == 105 {
+                    vec![json!({"relationType": "SEQUEL",
+                        "node": media_json(120, "Bocchi the Rock! 2nd Season", 2026, 12)})]
+                } else {
+                    vec![]
+                }});
                 json!({"Media": media})
             };
             ok(json!({"data": data})).insert_header("X-RateLimit-Limit", "90")

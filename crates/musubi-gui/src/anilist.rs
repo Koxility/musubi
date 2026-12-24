@@ -623,7 +623,7 @@ fn want(key: ImageKey) -> Msg {
     Msg::WantImage(key)
 }
 
-fn cover<'a>(app: &'a App, media: &Media, width: f32, height: f32) -> Element<'a, Msg> {
+pub fn cover<'a>(app: &'a App, media: &Media, width: f32, height: f32) -> Element<'a, Msg> {
     let key = media.cover_url.clone().map(ImageKey::Cover);
     ui::picture(&app.images, key, width, height, want)
 }

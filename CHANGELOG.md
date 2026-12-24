@@ -8,6 +8,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 - **Media keys and media controls.** The media keys of your keyboard or headphones pause, continue and switch episodes. Your desktop's media controls show the episode with its cover and can seek.
 - **Preview pictures on the seek bar.** Pointing at the seek bar or dragging it shows the scene at that place. The pictures are the trickplay images of Jellyfin 10.9 or newer, which the server makes when they are switched on for the library.
+- **A score after the last episode.** When you finish a title that has no score yet, Musubi asks for one once the player is closed, in the scoring system of your AniList account. If there is a sequel, you can open it from there or add it to your *Planning* list. *Settings* has a switch for it.
 - **The screen stays on while you watch.** Musubi asks your desktop not to lock or blank the screen while a video plays. Paused, it may do so again.
 
 ## [0.7.0] - 2026-12-23

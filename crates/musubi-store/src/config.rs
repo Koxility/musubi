@@ -99,6 +99,8 @@ pub struct SyncConfig {
     pub auto_sync: bool,
     /// Anteil der Laufzeit, ab dem eine Episode als gesehen gilt (0.0..=1.0).
     pub watched_threshold: f64,
+    /// Ask for a score when the last episode completes a title that has none.
+    pub ask_for_score: bool,
 }
 
 impl Default for SyncConfig {
@@ -106,6 +108,7 @@ impl Default for SyncConfig {
         Self {
             auto_sync: true,
             watched_threshold: 0.85,
+            ask_for_score: true,
         }
     }
 }
