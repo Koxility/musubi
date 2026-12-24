@@ -375,13 +375,6 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/Items/Filters"))
-        .respond_with(ok(
-            json!({"Genres": ["Adventure", "Fantasy"], "Years": [2016, 2023]}),
-        ))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
         .and(path("/UserItems/Resume"))
         .respond_with(ok(json!({"Items": [
             episode_json("s-frieren", SHOWS[0].1, 3, 7_200_000_000),
@@ -705,6 +698,17 @@ async fn github() -> MockServer {
             "html_url": "https://github.com/Koxility/musubi/releases/latest",
             "assets": [],
         })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"tag_name": "v99.0.0", "body": "### Added\n\n- **From the future.** Not shown."},
+            {"tag_name": concat!("v", env!("CARGO_PKG_VERSION")), "body":
+                "### Added\n\n- **Demo notes.** The text of the release on GitHub, in full. \
+                 With *emphasis*, `code` and [links](https://example.org) as plain words.\n\n\
+                 ### Fixed\n\n- **A second section.** Every entry has a title and a text."},
+        ])))
         .mount(&server)
         .await;
     server

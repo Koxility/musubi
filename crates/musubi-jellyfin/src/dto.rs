@@ -248,13 +248,6 @@ impl ItemDto {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
-pub struct FiltersDto {
-    pub genres: Option<Vec<String>>,
-    pub years: Option<Vec<i32>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
 pub struct PlaybackInfoDto {
     pub media_sources: Vec<MediaSourceDto>,
     pub play_session_id: Option<String>,

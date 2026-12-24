@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use musubi_domain::{
-    Episode, Library, LibraryFilters, LibraryItem, LibraryQuery, ListEntry, Mapping, Season,
-    ShelfItem, is_unsure, resolve_episode,
+    Episode, Library, LibraryItem, LibraryQuery, ListEntry, Mapping, Season, ShelfItem, is_unsure,
+    resolve_episode,
 };
 
 use crate::inner::now;
@@ -88,11 +88,6 @@ impl Core {
     pub async fn libraries(&self) -> Result<Vec<Library>> {
         let session = self.require_jellyfin()?;
         Ok(session.client.libraries(&session.user_id).await?)
-    }
-
-    pub async fn filters(&self, library_id: Option<&str>) -> Result<LibraryFilters> {
-        let session = self.require_jellyfin()?;
-        Ok(session.client.filters(&session.user_id, library_id).await?)
     }
 
     async fn rows(&self, items: Vec<LibraryItem>) -> Result<Vec<LibraryRow>> {

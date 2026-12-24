@@ -277,10 +277,7 @@ impl App {
             .then(|| setup::State::new(&config, &auth));
         let mut app = Self {
             page,
-            whats_new: whats_new::State::after_start(
-                config.ui.last_seen_version.as_deref(),
-                setup.is_some(),
-            ),
+            whats_new: whats_new::State::default(),
             setup,
             window: None,
             video: video::State::default(),
@@ -330,6 +327,7 @@ impl App {
             app.load_everything(),
             library::load_cached(&app),
             updates::check(&app),
+            whats_new::check(&app, app.setup.is_some()),
             window::start(&mut app, hidden),
         ]);
         (app, task)
@@ -378,7 +376,7 @@ impl App {
         Task::batch([
             home::load(self),
             library::load(self),
-            library::load_choices(self),
+            library::load_libraries(self),
             anilist::load(self, MediaKind::Anime),
             mapping::load(self),
             sync::load(self),
@@ -1075,22 +1073,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_update_shows_what_is_new_once() {
+    async fn the_news_count_as_seen_once_they_were_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let first = app(dir.path()).await;
-        assert!(first.setup.is_some());
-        let core = first.core;
-        let start = || App::boot(core.clone(), None, false).0;
-        core.update_config(|c| c.ui.setup_completed = true).unwrap();
-        assert!(!whats_new::close(&mut start()), "a new installation");
+        let mut app = app(dir.path()).await;
+        assert!(app.config.ui.last_seen_version.is_some(), "after the setup");
+        app.remember(|c| c.ui.last_seen_version = None);
 
-        core.update_config(|c| c.ui.last_seen_version = None)
-            .unwrap();
-        let mut updated = start();
-        assert!(whats_new::dialog(&updated).is_some());
-        let _ = updated.update(Message::Escape);
-        assert!(whats_new::dialog(&updated).is_none());
-        assert!(whats_new::dialog(&start()).is_none(), "not a second time");
+        let loaded = |notes| {
+            Message::WhatsNew(whats_new::Msg::Loaded {
+                asked: false,
+                notes,
+            })
+        };
+        let _ = app.update(loaded(Err("offline".to_owned())));
+        let _ = app.update(loaded(Ok(vec![])));
+        assert!(whats_new::dialog(&app).is_none());
+        assert!(
+            app.config.ui.last_seen_version.is_none(),
+            "asks again later"
+        );
+
+        let _ = app.update(loaded(Ok(vec![musubi_core::ReleaseNotes {
+            version: musubi_core::Version::current(),
+            text: "- **Something.** New.".to_owned(),
+        }])));
+        assert!(whats_new::dialog(&app).is_some());
+        let _ = app.update(Message::Escape);
+        assert!(whats_new::dialog(&app).is_none());
+        assert!(app.config.ui.last_seen_version.is_some());
     }
 
     #[tokio::test]

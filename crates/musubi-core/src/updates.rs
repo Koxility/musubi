@@ -13,6 +13,7 @@ use tokio::process::Command;
 use crate::{Core, CoreError, Result};
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/Koxility/musubi/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/Koxility/musubi/releases";
 const REPOSITORY: &str = "https://github.com/Koxility/musubi.git";
 const RELEASE_PAGES: &str = "https://github.com/Koxility/musubi/releases/tag";
 
@@ -49,6 +50,13 @@ impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
+}
+
+/// What a release says about itself on GitHub, in Markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseNotes {
+    pub version: Version,
+    pub text: String,
 }
 
 /// How the running copy got onto this machine, which decides how it is updated.
@@ -99,6 +107,7 @@ struct Release {
     html_url: String,
     #[serde(default)]
     assets: Vec<ReleaseAsset>,
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -305,6 +314,42 @@ impl Core {
     async fn download_text(&self, url: &str) -> Result<String> {
         let response = self.inner.http.get(url).send().await?.error_for_status()?;
         Ok(response.text().await?)
+    }
+
+    /// The notes of the published releases after `since` up to this version, newest first.
+    /// Without `since` only those of this version.
+    pub async fn release_notes(&self, since: Option<Version>) -> Result<Vec<ReleaseNotes>> {
+        let url = match &self.inner.update_endpoint {
+            Some(base) => format!("{base}/releases"),
+            None => RELEASES.to_owned(),
+        };
+        let releases: Vec<Release> = self
+            .inner
+            .http
+            .get(url)
+            .query(&[("per_page", "50")])
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let current = Version::current();
+        let mut notes: Vec<ReleaseNotes> = releases
+            .into_iter()
+            .filter_map(|release| {
+                Some(ReleaseNotes {
+                    version: Version::parse(&release.tag_name)?,
+                    text: release.body.unwrap_or_default(),
+                })
+            })
+            .filter(|notes| match since {
+                Some(since) => notes.version > since && notes.version <= current,
+                None => notes.version == current,
+            })
+            .collect();
+        notes.sort_by_key(|notes| std::cmp::Reverse(notes.version));
+        Ok(notes)
     }
 
     /// Asks GitHub for the latest release. `Some` if it is newer than this build. The

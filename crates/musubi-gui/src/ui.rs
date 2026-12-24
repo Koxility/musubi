@@ -699,7 +699,8 @@ pub fn shelf<'a, M: Clone + 'a>(
     ]
     .spacing(S2)
     .align_y(iced::Bottom);
-    let bar = Scrollbar::new().width(4).scroller_width(4).margin(0);
+    // No bar: the arrows, dragging and the wheel move a shelf.
+    let bar = Scrollbar::hidden();
     column![
         container(
             row![

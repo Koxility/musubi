@@ -4,6 +4,18 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
+### Changed
+
+- **What's new comes from GitHub.** The window after an update shows the notes of the release on GitHub in full, instead of a shortened text built into the program.
+- **No scrollbar under the rows on Home.** The arrows, dragging and the mouse wheel still move them.
+
+### Fixed
+
+- **Jumping 10 seconds no longer starts from the beginning.** Pressing `+10` or `-10` again while the last jump was still loading counted from the start of the video. It now counts from where that jump leads, and the seek bar stays there too.
+- **The genre and year filters are filled again.** On some servers Jellyfin returned no choices, so both lists in the Library stayed empty. They now come from the titles in your library.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
@@ -194,6 +206,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.8.1]: https://github.com/Koxility/musubi/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Koxility/musubi/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Koxility/musubi/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Koxility/musubi/releases/tag/v0.6.0
