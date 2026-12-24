@@ -194,6 +194,12 @@ When the server has no times for what you play, Musubi asks [TheIntroDB](https:/
 
 Point at the seek bar or drag it to see the scene at that place. The pictures come from Jellyfin 10.9 or newer: switch on *Trickplay image extraction* in the settings of the library on your server. Without them the seek bar works as usual.
 
+### Running in the background
+
+Closing the window leaves Musubi in the tray, where it goes on with downloads and tells you about new episodes. Click the icon for the window, or right-click it to quit. Starting Musubi a second time brings back the window as well. Without a tray, closing the window ends Musubi. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) for tray icons.
+
+Under *Settings → Sync and player* you can switch this off, or let Musubi start with your computer.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -216,7 +222,8 @@ The media keys of your keyboard or headphones work too, and your desktop's media
 
 | Command | Purpose |
 |---|---|
-| `musubi` | Start the app |
+| `musubi` | Start the app, or show the window of the running one |
+| `musubi gui --hidden` | Start in the tray, without a window |
 | `musubi sync --dry-run` | Show what a sync would change |
 | `musubi sync` | Sync without opening the window |
 | `musubi login jellyfin` | Log in to Jellyfin; `--api-key` uses an API key instead of the password |
@@ -255,6 +262,9 @@ new_episodes = true         # tell me when an episode I am waiting for has aired
 
 [secrets]
 backend = "file"            # or "secret-service" for KWallet / GNOME Keyring
+
+[ui]
+keep_running = true         # closing the window leaves Musubi in the tray
 
 [ui.library]
 mode = "grid"               # or "list"

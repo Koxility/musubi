@@ -21,6 +21,7 @@ mod sync_ops;
 mod updates;
 
 pub use auth::QuickConnect;
+pub use desktop::{Instance, TrayIcon};
 pub use downloads::{DownloadStorage, RESERVE_BYTES};
 pub use error::{CoreError, Result, Service};
 pub use events::{CoreEvent, PlaybackState};

@@ -1,8 +1,16 @@
 //! What Musubi tells the desktop over D-Bus. Everything here is optional: without a session
 //! bus or without the service on it, the app works the same, just less integrated.
 
+mod autostart;
 mod inhibit;
+mod instance;
 mod mpris;
+pub(crate) mod notify;
+mod tray;
+
+pub use instance::Instance;
+pub(crate) use tray::Tray;
+pub use tray::TrayIcon;
 
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 

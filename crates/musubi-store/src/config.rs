@@ -230,6 +230,10 @@ pub struct UiConfig {
     pub anilist: ViewConfig,
     /// The navigation rail is hidden; only its menu button stays.
     pub sidebar_collapsed: bool,
+    /// Closing the window leaves Musubi running in the tray.
+    pub keep_running: bool,
+    /// The user was told about that once.
+    pub background_explained: bool,
 }
 
 impl Default for UiConfig {
@@ -242,6 +246,8 @@ impl Default for UiConfig {
                 size: ViewSize::Medium,
             },
             sidebar_collapsed: false,
+            keep_running: true,
+            background_explained: false,
         }
     }
 }

@@ -52,6 +52,10 @@ pub enum CoreEvent {
     /// Das Rate-Limit greift, `None` hebt die Meldung auf.
     RateLimited(Option<Duration>),
     AuthRequired(Service),
+    /// The user wants to see the window, from the tray, the media controls or a second start.
+    ShowWindow,
+    /// The user wants Musubi to end, window or not.
+    Quit,
     TokenExpiring {
         days: i64,
     },

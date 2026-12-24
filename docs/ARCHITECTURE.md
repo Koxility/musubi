@@ -84,6 +84,11 @@ About a dozen operations do not justify a code generation step with a checked-in
 
 - `mpris.rs` offers media controls while something plays. The cover is a file from the image cache, because the server's address would carry the login token. Between the position reports it counts on by itself, and announces a jump only when a report is off by more than two seconds.
 - `inhibit.rs` asks the screen saver service to keep the screen on while a video plays and not while it is paused.
+- `instance.rs` keeps Musubi to one copy per session through a name on the bus. It is claimed before the database opens. A second start asks the first to show its window and ends. If the first copy's program file was replaced by an update, it quits instead and the new version takes over. Debug builds use another name, so they run next to an installed copy.
+- `tray.rs` shows the icon and knows whether a panel displays it. `Core::stays_in_background` decides what closing the window means: it only stays if there is a tray, the setting is on and no update waits for a restart.
+- `autostart.rs` writes an entry to the user's autostart folder. The file is the setting; the config has no copy of it.
+
+The GUI is an Iced daemon, which goes on without a window. `window.rs` really closes the window and opens a new one later, because Wayland has no hidden windows. The app state stays, and `restore_scroll` puts the new widgets where the old ones were.
 
 ### Matching
 

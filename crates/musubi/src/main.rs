@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use musubi_core::domain::MediaKind;
 use musubi_core::{
-    AniListLoginFlow, Core, CoreOptions, Paths, PlayerBackend, PlayerCommand, SyncDirection,
+    AniListLoginFlow, Core, CoreOptions, Instance, Paths, PlayerBackend, PlayerCommand,
+    SyncDirection,
 };
 use secrecy::SecretString;
 use tracing_subscriber::EnvFilter;
@@ -31,8 +32,12 @@ enum ServiceArg {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Grafische Oberfläche starten
-    Gui,
+    /// Start the app (also without a command)
+    Gui {
+        /// Start in the tray, without a window
+        #[arg(long)]
+        hidden: bool,
+    },
     /// Bei einem Dienst anmelden
     Login {
         service: ServiceArg,
@@ -182,11 +187,14 @@ fn run_gui(
     runtime: &tokio::runtime::Runtime,
     core: Core,
     video: Option<musubi_gui::VideoLink>,
+    instance: &Instance,
+    hidden: bool,
 ) -> Result<()> {
     let _enter = runtime.enter();
+    instance.serve(&core);
     core.watch_airings();
     core.join_desktop();
-    musubi_gui::run(core.clone(), video)?;
+    musubi_gui::run(core.clone(), video, hidden)?;
     runtime.block_on(async {
         let _ = core.player_command(PlayerCommand::Stop).await;
     });
@@ -199,15 +207,35 @@ fn main() -> Result<()> {
     let _log_guard = init_logging(&paths);
 
     let runtime = tokio::runtime::Runtime::new()?;
-    let wants_gui = matches!(cli.command, None | Some(Command::Gui));
-    let (player, video) = match wants_gui.then(musubi_gui::embedded_player).flatten() {
+    let hidden = match cli.command {
+        None => Some(false),
+        Some(Command::Gui { hidden }) => Some(hidden),
+        _ => None,
+    };
+    // Before the database opens: two apps at once would both work through its queues.
+    let instance = match hidden {
+        Some(hidden) => match runtime.block_on(Instance::claim(!hidden)) {
+            Some(instance) => Some(instance),
+            None => return Ok(()),
+        },
+        None => None,
+    };
+    let (player, video) = match instance
+        .is_some()
+        .then(musubi_gui::embedded_player)
+        .flatten()
+    {
         Some((player, video)) => (Some(player), Some(video)),
         None => (None, None),
     };
     let core = runtime.block_on(Core::open(paths, core_options(player)))?;
 
     match cli.command {
-        None | Some(Command::Gui) => run_gui(&runtime, core, video)?,
+        None | Some(Command::Gui { .. }) => {
+            if let (Some(instance), Some(hidden)) = (&instance, hidden) {
+                run_gui(&runtime, core, video, instance, hidden)?;
+            }
+        }
         Some(Command::Login {
             service,
             pin,

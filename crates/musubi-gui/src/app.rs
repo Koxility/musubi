@@ -19,7 +19,7 @@ use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
     anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
-    theme, updates, video,
+    theme, updates, video, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -128,6 +128,7 @@ pub enum Message {
     Setup(setup::Msg),
     Update(updates::Msg),
     Finished(finished::Msg),
+    Window(window::Msg),
     Video(video::Msg),
     Player(PlayerCommand),
 }
@@ -147,6 +148,8 @@ pub struct App {
     pub profile: profile::State,
     pub downloads: downloads::State,
     pub setup: Option<setup::State>,
+    /// The window, unless Musubi runs in the tray only.
+    pub window: Option<iced::window::Id>,
     pub updates: updates::State,
     pub finished: finished::State,
     pub video: video::State,
@@ -252,7 +255,12 @@ fn unix_now() -> i64 {
 }
 
 impl App {
-    pub fn boot(core: Core, video: Option<video::VideoLink>) -> (Self, Task<Message>) {
+    /// Builds the app and opens its window, unless it starts `hidden` in the tray.
+    pub fn boot(
+        core: Core,
+        video: Option<video::VideoLink>,
+        hidden: bool,
+    ) -> (Self, Task<Message>) {
         let auth = core.auth_status();
         let config = core.config();
         let page = if auth.jellyfin_user.is_some() {
@@ -268,6 +276,7 @@ impl App {
         let mut app = Self {
             page,
             setup,
+            window: None,
             video: video::State::default(),
             video_link: video.clone(),
             images: ImageCache::default(),
@@ -276,7 +285,7 @@ impl App {
             anilist: anilist::State::default(),
             mapping: mapping::State::default(),
             sync: sync::State::default(),
-            settings: settings::State::new(&config),
+            settings: settings::State::new(&config, core.autostart()),
             profile: profile::State::default(),
             downloads: downloads::State::default(),
             updates: updates::State::default(),
@@ -311,6 +320,7 @@ impl App {
             app.load_everything(),
             library::load_cached(&app),
             updates::check(&app),
+            window::start(&mut app, hidden),
         ]);
         (app, task)
     }
@@ -323,6 +333,7 @@ impl App {
         Subscription::batch([
             Subscription::run_with(CoreHandle(self.core.clone()), core_events),
             keyboard::listen().filter_map(on_key),
+            window::subscription(),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             video::subscription(&self.video, self.video_link.as_ref()),
             if self.page == Page::Home && !self.video.is_active() {
@@ -415,6 +426,8 @@ impl App {
                 total,
             } => downloads::progress(self, &item_id, received, total),
             CoreEvent::Finished(entry) => return finished::ask(self, *entry),
+            CoreEvent::ShowWindow => return window::show(self),
+            CoreEvent::Quit => return window::quit(self),
             CoreEvent::MappingsChanged => return mapping::load(self),
             CoreEvent::MatchProgress { done, total } => self.mapping.set_progress(done, total),
             CoreEvent::Notice { ok, message } => {
@@ -579,6 +592,7 @@ impl App {
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
             Message::Finished(msg) => return finished::update(self, msg),
+            Message::Window(msg) => return window::update(self, msg),
             Message::Video(msg) => return video::update(self, msg),
             Message::Player(command) => {
                 let core = self.core.clone();
@@ -939,7 +953,7 @@ mod tests {
         let core = Core::open(Paths::under(dir).unwrap(), CoreOptions::default())
             .await
             .unwrap();
-        App::boot(core, None).0
+        App::boot(core, None, false).0
     }
 
     #[tokio::test]
@@ -953,7 +967,7 @@ mod tests {
         assert!(!app.rail.value());
         assert!(app.animating());
         assert!(app.core.config().ui.sidebar_collapsed);
-        let again = App::boot(app.core.clone(), None).0;
+        let again = App::boot(app.core.clone(), None, false).0;
         assert!(!again.rail.value());
         assert!(!again.rail.is_animating(again.frame));
     }
@@ -1045,6 +1059,20 @@ mod tests {
         assert!(before.is_some());
         let _ = app.update(Message::Navigate(Page::Settings));
         assert_ne!(scroll_depth(&app), before);
+    }
+
+    #[tokio::test]
+    async fn a_hidden_start_has_no_window_until_it_is_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(dir.path()).await.core;
+        let mut app = App::boot(core, None, true).0;
+        assert!(app.window.is_none());
+
+        let _ = app.update(Message::Core(CoreEvent::ShowWindow));
+        let window = app.window;
+        assert!(window.is_some());
+        let _ = app.update(Message::Core(CoreEvent::ShowWindow));
+        assert_eq!(app.window, window, "the open window is used again");
     }
 
     #[tokio::test]

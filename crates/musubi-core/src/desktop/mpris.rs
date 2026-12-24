@@ -134,6 +134,9 @@ impl Controls {
 
 impl RootInterface for Controls {
     async fn raise(&self) -> fdo::Result<()> {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.emit(CoreEvent::ShowWindow);
+        }
         Ok(())
     }
 
@@ -158,7 +161,7 @@ impl RootInterface for Controls {
     }
 
     async fn can_raise(&self) -> fdo::Result<bool> {
-        Ok(false)
+        Ok(true)
     }
 
     async fn has_track_list(&self) -> fdo::Result<bool> {
