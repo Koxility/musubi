@@ -4,6 +4,8 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - **Media keys and media controls.** The media keys of your keyboard or headphones pause, continue and switch episodes. Your desktop's media controls show the episode with its cover and can seek.
@@ -192,6 +194,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.8.0]: https://github.com/Koxility/musubi/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Koxility/musubi/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Koxility/musubi/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Koxility/musubi/releases/tag/v0.5.0
