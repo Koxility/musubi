@@ -4,13 +4,21 @@ use musubi_domain::MediaKind;
 
 use crate::Service;
 
+/// What plays right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackState {
     pub item_id: String,
-    pub title: String,
+    /// The series of an episode, else the movie itself.
+    pub library_id: String,
+    /// Name of the series or movie.
+    pub name: String,
+    /// For episodes such as `S1:E3 · Name`.
+    pub episode: Option<String>,
     pub position: f64,
     pub duration: Option<f64>,
     pub paused: bool,
+    pub has_next: bool,
+    pub has_previous: bool,
 }
 
 /// Benachrichtigungen an die GUI.

@@ -4,6 +4,10 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Media keys and media controls.** The media keys of your keyboard or headphones pause, continue and switch episodes. Your desktop's media controls show the episode with its cover and can seek.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

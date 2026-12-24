@@ -48,6 +48,8 @@ pub struct OpenRequest {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayerCommand {
     TogglePause,
+    /// Pauses or goes on, whatever the state was. Does nothing if it is already so.
+    SetPaused(bool),
     SeekRelative(f64),
     SeekAbsolute(f64),
     CycleSubtitle,

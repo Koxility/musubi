@@ -3,6 +3,7 @@
 mod airing;
 mod anilist_ops;
 mod auth;
+mod desktop;
 mod downloads;
 mod error;
 mod events;

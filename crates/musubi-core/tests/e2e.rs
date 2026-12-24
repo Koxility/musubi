@@ -348,6 +348,9 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         state.position
     );
     assert_eq!(state.item_id, "e1");
+    assert_eq!((state.library_id, state.name), ("s1".into(), "Show".into()));
+    assert!(state.episode.is_some_and(|e| e.starts_with("S1:E1")));
+    assert!(!state.has_previous);
 
     {
         let opened = player.opened.lock().unwrap();

@@ -67,6 +67,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 # Desktop notifications over D-Bus. The secret service store uses the same version.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+# Media keys and media controls. From 0.11 on it needs zbus 6, which nothing else here uses.
+mpris-server = { version = "0.10", features = ["tokio"] }
 
 # GUI
 iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced"] }

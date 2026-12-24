@@ -27,6 +27,8 @@ struct QueueEntry {
     season: u32,
     number: u32,
     title: String,
+    /// The episode alone, such as `S1:E3 · Name`; missing for a movie.
+    episode: Option<String>,
     runtime_secs: Option<u64>,
     resume_secs: Option<f64>,
     /// The downloaded file, if there is one; it plays instead of the stream.
@@ -282,10 +284,14 @@ impl Run {
         let entry = &self.queue[current.index];
         self.core.inner.emit(CoreEvent::Playback(PlaybackState {
             item_id: entry.id.clone(),
-            title: entry.title.clone(),
+            library_id: self.item.id.clone(),
+            name: self.item.name.clone(),
+            episode: entry.episode.clone(),
             position: current.position,
             duration: current.duration,
             paused: current.paused,
+            has_next: current.index + 1 < self.queue.len(),
+            has_previous: current.index > 0,
         }));
     }
 
@@ -472,6 +478,7 @@ impl Core {
                 season: 1,
                 number: 1,
                 title: item.name.clone(),
+                episode: None,
                 runtime_secs: item.runtime_secs,
                 resume_secs: (!played && position > 0).then_some(position as f64),
                 local: local.remove(&item.id),
@@ -517,6 +524,7 @@ impl Core {
                     "{} S{:02}E{:02} - {}",
                     item.name, e.season_number, e.number, e.name
                 ),
+                episode: Some(format!("S{}:E{} · {}", e.season_number, e.number, e.name)),
                 runtime_secs: e.runtime_secs,
                 resume_secs: (!e.played && e.position_secs > 0).then_some(e.position_secs as f64),
                 local: local.remove(&e.id),

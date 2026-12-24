@@ -185,6 +185,7 @@ fn run_gui(
 ) -> Result<()> {
     let _enter = runtime.enter();
     core.watch_airings();
+    core.join_desktop();
     musubi_gui::run(core.clone(), video)?;
     runtime.block_on(async {
         let _ = core.player_command(PlayerCommand::Stop).await;

@@ -595,8 +595,14 @@ fn apply(app: &mut App, command: PlayerCommand) -> Task<Message> {
     };
     match command {
         PlayerCommand::TogglePause => {
-            if let Some(video) = &mut session.video {
-                let paused = !video.paused();
+            if let Some(paused) = session.video.as_ref().map(|v| !v.paused()) {
+                return apply(app, PlayerCommand::SetPaused(paused));
+            }
+        }
+        PlayerCommand::SetPaused(paused) => {
+            if let Some(video) = &mut session.video
+                && video.paused() != paused
+            {
                 video.set_paused(paused);
                 session.emit(PlayerEvent::Paused(paused));
             }
