@@ -150,6 +150,23 @@ fn artwork(seed: &str, width: u32, height: u32) -> Vec<u8> {
     })
 }
 
+/// Twelve pictures, each with its own colour and as many bars as its number on the sheet.
+fn preview_sheet(seed: &str) -> Vec<u8> {
+    let base = seed.bytes().map(u32::from).sum::<u32>() * 40;
+    png(1280, 540, |x, y| {
+        let number = y / 180 * 4 + x / 320;
+        let (x, y) = (x % 320, y % 180);
+        if y > 80 && y < 100 && x > 20 && x < 20 + (number + 1) * 22 && x % 22 > 8 {
+            return [255; 3];
+        }
+        [
+            (base + number * 17) as u8,
+            (number * 13 + y / 3) as u8,
+            (180 - number * 11) as u8,
+        ]
+    })
+}
+
 fn image_response(request: &Request) -> ResponseTemplate {
     let path = request.url.path();
     let seed = path.split('/').nth(2).unwrap_or("x");
@@ -417,6 +434,28 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                 Some(show) => ok(series_json(*show)),
                 None => ResponseTemplate::new(404),
             }
+        })
+        .mount(&server)
+        .await;
+    // Preview pictures for the seek bar: one every five seconds, twelve on a sheet.
+    Mock::given(method("GET"))
+        .and(path_regex("^/Items/s-[a-z]+-e[0-9]+$"))
+        .respond_with(|request: &Request| {
+            let id = request.url.path().rsplit('/').next().unwrap_or_default();
+            ok(
+                json!({"Id": id, "Type": "Episode", "Trickplay": {id: {"320": {
+                    "Width": 320, "Height": 180, "TileWidth": 4, "TileHeight": 3,
+                    "ThumbnailCount": 24, "Interval": 5000, "Bandwidth": 0,
+                }}}}),
+            )
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/Videos/[^/]+/Trickplay/320/[0-9]+.jpg$"))
+        .respond_with(|request: &Request| {
+            let sheet = request.url.path().rsplit('/').next().unwrap_or_default();
+            ResponseTemplate::new(200).set_body_bytes(preview_sheet(sheet))
         })
         .mount(&server)
         .await;

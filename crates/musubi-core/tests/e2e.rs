@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Segment,
-    SegmentKind, resolve_episode,
+    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Previews,
+    Segment, SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -204,6 +204,10 @@ impl PlayerSession for ScriptedSession {
 
     async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> Result<(), PlayerError> {
         self.segments.lock().unwrap().push((index, segments));
+        Ok(())
+    }
+
+    async fn set_previews(&self, _index: usize, _: Previews) -> Result<(), PlayerError> {
         Ok(())
     }
 

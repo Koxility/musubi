@@ -24,6 +24,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - A home screen with what to continue, what is next up and what was added recently.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
+- Preview pictures while you seek, if your server has them.
 - Media keys and your desktop's media controls work, and the screen stays on while a video plays.
 - A button to skip intros, recaps and credits, or skipping them automatically.
 
@@ -187,6 +188,10 @@ While an intro, a recap or the credits play, a button at the bottom right skips 
 The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
 
 When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* in *Settings* switches this off. If neither source has times, no button appears.
+
+### Preview pictures
+
+Point at the seek bar or drag it to see the scene at that place. The pictures come from Jellyfin 10.9 or newer: switch on *Trickplay image extraction* in the settings of the library on your server. Without them the seek bar works as usual.
 
 ### Keyboard shortcuts
 

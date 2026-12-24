@@ -4,6 +4,7 @@
 //! und Sync laufen dort. GStreamer-Objekte leben auf dem UI-Thread, der
 //! Kern spricht über einen Kanal mit ihnen.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,12 +14,16 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use iced::mouse::Interaction;
+use iced::widget::image::Handle;
 use iced::widget::{
-    Space, button, center, column, container, mouse_area, row, slider, stack, text,
+    Space, button, center, column, container, image, mouse_area, responsive, row, slider, stack,
+    text,
 };
-use iced::{Center, Color, ContentFit, Element, Fill, Subscription, Task, window};
+use iced::{
+    Center, Color, ContentFit, Element, Fill, Rectangle, Right, Subscription, Task, window,
+};
 use iced_video_player::{Video, VideoPlayer};
-use musubi_core::domain::{Segment, SegmentKind, SkipTarget, segment_at};
+use musubi_core::domain::{Previews, Segment, SegmentKind, SkipTarget, segment_at};
 use musubi_core::{PlayerBackend, PlayerCommand, PlayerConfig, SkipMode};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerEvent, PlayerSession, Result as PlayerResult,
@@ -49,6 +54,14 @@ const EVENT_BUFFER: usize = 256;
 const SKIP_BOTTOM: f32 = 116.0;
 /// Distance of a toast from the bottom while the player is open, clear of the skip button.
 pub const TOAST_BOTTOM: f32 = SKIP_BOTTOM + 60.0;
+/// Space left and right of the seek bar: the edge, a time of fixed width, and a gap. The
+/// preview picture is placed with the same numbers.
+const BAR_PADDING: f32 = 24.0;
+const TIME_WIDTH: f32 = 52.0;
+const TIME_GAP: f32 = 14.0;
+/// Width of the preview picture above the seek bar, and its distance from the bottom.
+const PREVIEW_WIDTH: f32 = 240.0;
+const PREVIEW_BOTTOM: f32 = 92.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -56,6 +69,8 @@ pub enum Command {
     Append(Box<PlayItem>),
     /// The parts of this playlist item that can be skipped.
     Segments(usize, Vec<Segment>),
+    /// This playlist item has pictures for the seek bar.
+    Previews(usize, Previews),
     Control(PlayerCommand),
 }
 
@@ -97,6 +112,10 @@ impl PlayerSession for EmbeddedSession {
 
     async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> PlayerResult<()> {
         send(&self.commands, Command::Segments(index, segments))
+    }
+
+    async fn set_previews(&self, index: usize, previews: Previews) -> PlayerResult<()> {
+        send(&self.commands, Command::Previews(index, previews))
     }
 
     async fn command(&self, command: PlayerCommand) -> PlayerResult<()> {
@@ -270,6 +289,10 @@ struct Session {
     /// Segments skipped automatically. Once each, so that going back into an intro on
     /// purpose shows it.
     auto_skipped: Vec<usize>,
+    /// Pictures for the seek bar of the current item, if the server has any.
+    previews: Option<Previews>,
+    /// Their sheets, fetched when first pointed at. `None` while on the way or not to be had.
+    sheets: HashMap<u32, Option<Handle>>,
 }
 
 impl Session {
@@ -317,6 +340,8 @@ pub struct State {
     controls_until: Instant,
     fullscreen: bool,
     seek_preview: Option<f64>,
+    /// Where on the seek bar the pointer rests, in seconds.
+    hovered: Option<f64>,
     volume: f64,
     /// Lautstärke vor dem Stummschalten.
     unmuted_volume: f64,
@@ -330,6 +355,7 @@ impl Default for State {
             controls_until: Instant::now(),
             fullscreen: false,
             seek_preview: None,
+            hovered: None,
             volume: 1.0,
             unmuted_volume: 1.0,
         }
@@ -379,6 +405,10 @@ pub enum Msg {
     Stop,
     ToggleFullscreen,
     SeekPreview(f64),
+    /// The pointer moved over the seek bar, or left it.
+    SeekHover(Option<f64>),
+    /// A sheet of preview pictures arrived, for the item loaded in this generation.
+    Sheet(u64, u32, Result<Vec<u8>, String>),
     SeekCommit,
     Volume(f64),
     ToggleMute,
@@ -425,6 +455,9 @@ fn load(app: &mut App, index: usize) -> Task<Message> {
     session.video = None;
     session.segments.clear();
     session.auto_skipped.clear();
+    session.previews = None;
+    session.sheets.clear();
+    app.video.hovered = None;
     let headers = session.headers.clone();
     app.video.generation += 1;
     let generation = app.video.generation;
@@ -458,6 +491,7 @@ fn close(app: &mut App) -> Task<Message> {
     session.emit(PlayerEvent::Exited);
     app.video.generation += 1;
     app.video.seek_preview = None;
+    app.video.hovered = None;
     // The player took the place of the page, whose scroll areas start over now.
     let restore = app.restore_scroll();
     if app.video.fullscreen {
@@ -651,6 +685,8 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
                 last_position: Instant::now(),
                 segments: vec![],
                 auto_skipped: vec![],
+                previews: None,
+                sheets: HashMap::new(),
             });
             app.video.show_controls();
             load(app, 0)
@@ -666,6 +702,14 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
                 && session.playlist.index == index
             {
                 session.segments = segments;
+            }
+            Task::none()
+        }
+        Command::Previews(index, previews) => {
+            if let Some(session) = &mut app.video.session
+                && session.playlist.index == index
+            {
+                session.previews = Some(previews);
             }
             Task::none()
         }
@@ -749,6 +793,28 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::SeekPreview(position) => {
             app.video.show_controls();
             app.video.seek_preview = Some(position);
+            return fetch_sheet(app, position);
+        }
+        Msg::SeekHover(position) => {
+            app.video.show_controls();
+            app.video.hovered = position;
+            if let Some(position) = position {
+                return fetch_sheet(app, position);
+            }
+        }
+        Msg::Sheet(generation, sheet, result) => {
+            if generation != app.video.generation {
+                return Task::none();
+            }
+            match result {
+                Ok(bytes) => {
+                    if let Some(session) = &mut app.video.session {
+                        let handle = Handle::from_bytes(bytes);
+                        session.sheets.insert(sheet, Some(handle));
+                    }
+                }
+                Err(error) => tracing::debug!(%error, "a sheet of previews is missing"),
+            }
         }
         Msg::SeekCommit => {
             if let Some(position) = app.video.seek_preview.take() {
@@ -768,6 +834,29 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// Gets the sheet with the preview for `position`, once per sheet and item.
+fn fetch_sheet(app: &mut App, position: f64) -> Task<Message> {
+    let generation = app.video.generation;
+    let Some(session) = &mut app.video.session else {
+        return Task::none();
+    };
+    let Some(previews) = &session.previews else {
+        return Task::none();
+    };
+    let Some(sheet) = previews.tile_at(position).map(|tile| tile.sheet) else {
+        return Task::none();
+    };
+    if session.sheets.contains_key(&sheet) {
+        return Task::none();
+    }
+    session.sheets.insert(sheet, None);
+    let (core, previews) = (app.core.clone(), previews.clone());
+    ui::perform(
+        async move { core.preview_sheet(&previews, sheet).await },
+        move |result| Message::Video(Msg::Sheet(generation, sheet, result)),
+    )
 }
 
 fn set_volume(app: &mut App, volume: f64) {
@@ -888,16 +977,32 @@ fn bottom_bar<'a>(state: &'a State, session: &'a Session, video: &'a Video) -> E
     } else {
         (Icon::Pause, "Pause (Space)")
     };
-    let time = |seconds: f64| text(ui::format_time(seconds)).size(theme::T_SMALL);
+    let time = |seconds: f64| {
+        text(ui::format_time(seconds))
+            .size(theme::T_SMALL)
+            .width(TIME_WIDTH)
+    };
+    let track = responsive(move |size| {
+        mouse_area(
+            slider(0.0..=duration, position, Msg::SeekPreview)
+                .on_release(Msg::SeekCommit)
+                .height(18)
+                .style(theme::seek_slider),
+        )
+        .on_move(move |at| {
+            let share = f64::from(at.x / size.width.max(1.0)).clamp(0.0, 1.0);
+            Msg::SeekHover(Some(share * duration))
+        })
+        .on_exit(Msg::SeekHover(None))
+        .into()
+    })
+    .height(18);
     let seek = row![
-        time(position).color(theme::ON_VIDEO),
-        slider(0.0..=duration, position, Msg::SeekPreview)
-            .on_release(Msg::SeekCommit)
-            .height(18)
-            .style(theme::seek_slider),
+        time(position).color(theme::ON_VIDEO).align_x(Right),
+        track,
         time(duration).color(theme::ON_VIDEO_MUTED),
     ]
-    .spacing(14)
+    .spacing(TIME_GAP)
     .align_y(Center);
     // Wiedergabe zwischen den Episoden-Sprüngen, wie bei Streaming-Diensten.
     let left = row![
@@ -957,7 +1062,12 @@ fn bottom_bar<'a>(state: &'a State, session: &'a Session, video: &'a Video) -> E
     .spacing(6)
     .align_y(Center);
     container(column![seek, row![left, ui::spacer(), right].align_y(Center)].spacing(10))
-        .padding(iced::padding::top(64).left(24).right(24).bottom(18))
+        .padding(
+            iced::padding::top(64)
+                .left(BAR_PADDING)
+                .right(BAR_PADDING)
+                .bottom(18),
+        )
         .width(Fill)
         .style(theme::scrim_bottom)
         .into()
@@ -1012,6 +1122,63 @@ fn skip_button<'a>(session: &Session, config: &PlayerConfig) -> Option<Element<'
     )
 }
 
+/// Left edge of a preview that sits over `share` of the seek bar, in a window of this width.
+fn preview_left(share: f32, window: f32) -> f32 {
+    let start = BAR_PADDING + TIME_WIDTH + TIME_GAP;
+    let track = (window - 2.0 * start).max(0.0);
+    let last = (window - BAR_PADDING - PREVIEW_WIDTH).max(BAR_PADDING);
+    (start + share * track - PREVIEW_WIDTH / 2.0).clamp(BAR_PADDING, last)
+}
+
+/// The picture and time of the place on the seek bar that the pointer or a drag is at.
+fn preview<'a>(state: &State, session: &Session) -> Option<Element<'a, Msg>> {
+    let position = state.seek_preview.or(state.hovered)?;
+    let duration = session.video.as_ref()?.duration().as_secs_f64().max(1.0);
+    let previews = session.previews.as_ref()?;
+    let tile = previews.tile_at(position)?;
+    let height = PREVIEW_WIDTH * previews.height as f32 / previews.width.max(1) as f32;
+    let sheet = session.sheets.get(&tile.sheet).cloned().flatten();
+    let region = Rectangle {
+        x: tile.x,
+        y: tile.y,
+        width: previews.width,
+        height: previews.height,
+    };
+    let share = (position / duration) as f32;
+    Some(
+        responsive(move |size| {
+            let picture: Element<'_, Msg> = match &sheet {
+                // The upper layer of a clipping stack cuts the sheet off at the edge of the
+                // picture. The software renderer ignores the crop's own bounds.
+                Some(sheet) => stack![
+                    Space::new().width(PREVIEW_WIDTH).height(height),
+                    image(sheet.clone())
+                        .crop(region)
+                        .width(PREVIEW_WIDTH)
+                        .height(height)
+                ]
+                .clip(true)
+                .into(),
+                None => Space::new().width(PREVIEW_WIDTH).height(height).into(),
+            };
+            let time = text(ui::format_time(position))
+                .size(theme::T_SMALL)
+                .font(theme::SEMIBOLD)
+                .color(theme::ON_VIDEO);
+            let card = column![container(picture).style(theme::preview), time]
+                .spacing(theme::S2)
+                .align_x(Center);
+            iced::widget::bottom(row![
+                Space::new().width(preview_left(share, size.width)),
+                card
+            ])
+            .padding(iced::padding::bottom(PREVIEW_BOTTOM))
+            .into()
+        })
+        .into(),
+    )
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.video;
     let Some(session) = &state.session else {
@@ -1053,9 +1220,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             bottom
         ]);
     }
-    if let Some(skip) = skip_button(session, &app.config.player) {
-        layers = layers.push(skip);
-    }
+    // The preview takes the place of the skip button while it shows.
+    let over_bar = visible.then(|| preview(state, session)).flatten();
+    layers = layers.push(over_bar.or_else(|| skip_button(session, &app.config.player)));
     Element::from(layers).map(Message::Video)
 }
 
@@ -1085,6 +1252,20 @@ mod tests {
         list.index = 1;
         assert_eq!(list.next_index(), None);
         assert_eq!(list.previous_index(), Some(0));
+    }
+
+    #[test]
+    fn a_preview_follows_the_pointer_but_stays_in_the_window() {
+        assert_eq!(preview_left(0.0, 1360.0), BAR_PADDING);
+        assert_eq!(
+            preview_left(0.5, 1360.0),
+            1360.0 / 2.0 - PREVIEW_WIDTH / 2.0
+        );
+        assert_eq!(
+            preview_left(1.0, 1360.0),
+            1360.0 - BAR_PADDING - PREVIEW_WIDTH
+        );
+        assert_eq!(preview_left(1.0, 100.0), BAR_PADDING, "a tiny window");
     }
 
     #[test]

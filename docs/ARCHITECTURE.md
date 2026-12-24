@@ -76,6 +76,7 @@ About a dozen operations do not justify a code generation step with a checked-in
 3. Progress goes to Jellyfin every 10 s and on pause and seek. The next episode is queued while the current one plays, so next and previous work.
 4. Once the watched threshold (85 % by default) is reached, or at the end of the file, the sync rules apply.
 5. Once an item starts, the core asks Jellyfin for its media segments (`GET /MediaSegments/{id}`) in the background and hands intro, recap and credits to the player with `PlayerSession::set_segments`. If Jellyfin has none and `skip_times_online` is on, `skip_times.rs` asks TheIntroDB by the title's TheTVDB, TMDB or IMDb ID. Its terms allow clients to keep answers for a session only, so they stay in memory and must not go into the database. `musubi-domain::segment` decides where a skip leads. Leaving the credits for the next episode reports the current one as played to the end, whatever the watched threshold says.
+6. The same way the core asks whether the item has trickplay images and hands their layout to the player with `PlayerSession::set_previews`. `Previews::tile_at` in the domain crate finds the sheet and the place on it. The player fetches a sheet through `Core::preview_sheet` when the pointer first needs it and forgets the sheets with the item.
 
 ### Desktop
 

@@ -5,8 +5,8 @@ mod dto;
 use std::collections::BTreeMap;
 
 use musubi_domain::{
-    Episode, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Season,
-    Segment, ShelfItem,
+    Episode, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Previews,
+    Season, Segment, ShelfItem,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
@@ -955,6 +955,32 @@ impl Client {
             Err(Error::Http { status: 404, .. }) => Ok(vec![]),
             Err(error) => Err(error),
         }
+    }
+
+    /// The layout of the preview pictures for the seek bar. `None` before Jellyfin 10.9 and
+    /// for libraries without trickplay images.
+    pub async fn previews(&self, user_id: &str, item_id: &str) -> Result<Option<Previews>> {
+        let dto: TrickplayDto = self
+            .get_json(
+                &format!("Items/{item_id}"),
+                &[("userId", user_id.to_owned())],
+            )
+            .await?;
+        Ok(dto.into_previews(item_id))
+    }
+
+    /// One sheet of preview pictures as an image file.
+    pub async fn preview_sheet(&self, previews: &Previews, sheet: u32) -> Result<Vec<u8>> {
+        let path = format!(
+            "Videos/{}/Trickplay/{}/{sheet}.jpg",
+            previews.item_id, previews.width
+        );
+        let response = Self::send(
+            self.request(Method::GET, &path)
+                .query(&[("mediaSourceId", &previews.source_id)]),
+        )
+        .await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     pub async fn report_started(&self, report: ProgressReport<'_>) -> Result<()> {

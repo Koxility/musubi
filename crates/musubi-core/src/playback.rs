@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use musubi_domain::{Download, ItemKind, LibraryItem};
+use musubi_domain::{Download, ItemKind, LibraryItem, Previews};
 use musubi_jellyfin::{PlaybackTarget, ProgressReport};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerCommand, PlayerEvent, SessionHandle, SubtitleTrack,
@@ -236,6 +236,7 @@ impl Run {
         }
         self.current = Some(current);
         self.look_up_segments(index);
+        self.look_up_previews(index);
         if let Err(error) = self.append_next(index).await {
             tracing::warn!(%error, "could not queue the next episode");
         }
@@ -275,6 +276,27 @@ impl Run {
             }
             if let Err(error) = session.set_segments(index, segments).await {
                 tracing::debug!(%error, "playback ended before its skippable parts arrived");
+            }
+        });
+    }
+
+    /// Tells the player in the background whether there are pictures for the seek bar. The
+    /// pictures themselves are fetched when the seek bar needs them.
+    fn look_up_previews(&self, index: usize) {
+        let JellyfinSession {
+            client, user_id, ..
+        } = self.jellyfin.clone();
+        let session = self.session.clone();
+        let id = self.queue[index].id.clone();
+        tokio::spawn(async move {
+            match client.previews(&user_id, &id).await {
+                Ok(Some(previews)) => {
+                    if let Err(error) = session.set_previews(index, previews).await {
+                        tracing::debug!(%error, "playback ended before its previews arrived");
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => tracing::debug!(%error, "no previews for the seek bar"),
             }
         });
     }
@@ -530,6 +552,12 @@ impl Core {
                 local: local.remove(&e.id),
             })
             .collect())
+    }
+
+    /// One sheet of preview pictures for the seek bar, as an image file.
+    pub async fn preview_sheet(&self, previews: &Previews, sheet: u32) -> Result<Vec<u8>> {
+        let jellyfin = self.require_jellyfin()?;
+        Ok(jellyfin.client.preview_sheet(previews, sheet).await?)
     }
 
     /// Steuert die laufende Wiedergabe.
