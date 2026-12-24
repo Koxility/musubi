@@ -23,6 +23,7 @@ pub enum ConfigError {
 pub struct Config {
     pub jellyfin: JellyfinConfig,
     pub anilist: AniListConfig,
+    pub kura: KuraConfig,
     pub sync: SyncConfig,
     pub player: PlayerConfig,
     pub secrets: SecretsConfig,
@@ -68,6 +69,13 @@ pub struct JellyfinConfig {
     pub library_ids: Vec<String>,
     /// Maximale Bitrate in bit/s. Ohne Wert entscheidet der Server.
     pub max_bitrate: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KuraConfig {
+    /// Address of the Kura server, e.g. `https://kura.example.org`.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -233,8 +241,6 @@ pub struct UiConfig {
     pub library: ViewConfig,
     /// The AniList lists. They start as a list, because that view shows score and notes.
     pub anilist: ViewConfig,
-    /// The navigation rail is hidden; only its menu button stays.
-    pub sidebar_collapsed: bool,
     /// Closing the window leaves Musubi running in the tray.
     pub keep_running: bool,
     /// The user was told about that once.
@@ -252,7 +258,6 @@ impl Default for UiConfig {
                 mode: ViewMode::List,
                 size: ViewSize::Medium,
             },
-            sidebar_collapsed: false,
             keep_running: true,
             background_explained: false,
             last_seen_version: None,

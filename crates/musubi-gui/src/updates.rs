@@ -1,4 +1,4 @@
-//! The update check and where it shows: a small pill under the version in the sidebar, a
+//! The update check and where it shows: a small pill in the bar at the top, a
 //! button in Settings, and a dialog when the update has to be done by hand.
 
 use iced::widget::{button, column, row, text, text_input};
@@ -120,7 +120,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     Task::none()
 }
 
-/// The pill for the sidebar, only while an update waits to be installed.
+/// The pill for the bar at the top, only while an update waits to be installed.
 pub fn badge(state: &State) -> Option<Element<'_, Message>> {
     let (Status::Available(update) | Status::Installing(update)) = &state.status else {
         return None;

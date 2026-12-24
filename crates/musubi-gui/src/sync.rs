@@ -1,33 +1,13 @@
 //! Abgleich zwischen Jellyfin und AniList mit Vorschau.
 
-use std::fmt;
-
-use iced::widget::{column, container, pick_list, row, text};
+use iced::widget::{column, container, responsive, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::{OutboxItem, SyncDirection, SyncLogEntry, SyncReport, SyncRow};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
+use crate::images::ImageKey;
 use crate::{theme, ui};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DirectionOption(SyncDirection);
-
-const DIRECTIONS: [DirectionOption; 3] = [
-    DirectionOption(SyncDirection::Push),
-    DirectionOption(SyncDirection::Pull),
-    DirectionOption(SyncDirection::Skip),
-];
-
-impl fmt::Display for DirectionOption {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.0 {
-            SyncDirection::Push => "To AniList",
-            SyncDirection::Pull => "To Jellyfin",
-            SyncDirection::Skip => "Skip",
-        })
-    }
-}
 
 #[derive(Default)]
 pub struct State {
@@ -39,9 +19,10 @@ pub struct State {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    WantImage(ImageKey),
     Diff(Result<Vec<SyncRow>, String>),
     Status(Result<(Vec<OutboxItem>, Vec<SyncLogEntry>), String>),
-    Direction(usize, DirectionOption),
+    Direction(usize, SyncDirection),
     Reload,
     Apply,
     Applied(Result<SyncReport, String>),
@@ -71,6 +52,7 @@ pub fn load(app: &mut App) -> Task<Message> {
 
 pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
+        Msg::WantImage(key) => return app.want_image(key),
         Msg::Diff(result) => {
             app.sync.busy = false;
             match result {
@@ -83,7 +65,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.sync.log = log;
         }
         Msg::Status(Err(error)) => app.toast(error, false),
-        Msg::Direction(index, DirectionOption(direction)) => {
+        Msg::Direction(index, direction) => {
             if let Some(row) = app.sync.rows.get_mut(index) {
                 row.direction = direction;
             }
@@ -143,10 +125,22 @@ fn side<'a>(name: &'a str, value: String, cord: iced::Color) -> Element<'a, Msg>
     .into()
 }
 
-fn diff_row(index: usize, row_data: &SyncRow) -> Element<'_, Msg> {
+fn diff_row<'a>(app: &'a App, index: usize, row_data: &'a SyncRow) -> Element<'a, Msg> {
+    let poster = ImageKey::Poster(row_data.series_id.clone());
+    let total = row_data.total.map_or("?".to_owned(), |t| t.to_string());
+    let choices = [
+        ("To AniList", SyncDirection::Push, theme::TRACK),
+        ("To Jellyfin", SyncDirection::Pull, theme::WATCH),
+        ("Skip", SyncDirection::Skip, theme::TEXT),
+    ]
+    .map(|(label, direction, cord)| {
+        let active = row_data.direction == direction;
+        ui::chip(label, active, Msg::Direction(index, direction), cord)
+    });
     row![
+        ui::picture(&app.images, Some(poster), 44, 66, Msg::WantImage),
         column![
-            text(ui::ellipsize(&row_data.media_title, 70))
+            text(ui::ellipsize(&row_data.media_title, 60))
                 .size(theme::T_BODY)
                 .font(theme::MEDIUM),
             row![
@@ -157,11 +151,7 @@ fn diff_row(index: usize, row_data: &SyncRow) -> Element<'_, Msg> {
                 ),
                 side(
                     "AniList",
-                    format!(
-                        "{} of {}",
-                        row_data.anilist_progress,
-                        row_data.total.map_or("?".to_owned(), |t| t.to_string())
-                    ),
+                    format!("{} of {total}", row_data.anilist_progress),
                     theme::TRACK
                 ),
             ]
@@ -169,15 +159,7 @@ fn diff_row(index: usize, row_data: &SyncRow) -> Element<'_, Msg> {
         ]
         .spacing(theme::S1)
         .width(Fill),
-        pick_list(
-            DIRECTIONS,
-            Some(DirectionOption(row_data.direction)),
-            move |d| Msg::Direction(index, d)
-        )
-        .text_size(theme::T_SMALL)
-        .padding([7, 12])
-        .style(theme::pick)
-        .menu_style(theme::pick_menu),
+        row(choices).spacing(theme::S2),
     ]
     .spacing(theme::S3)
     .padding([theme::S2, theme::S2])
@@ -199,137 +181,151 @@ fn group<'a>(rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
         .into()
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
+/// From this width on, the history stands beside the differences.
+const TWO_COLUMNS: f32 = 1100.0;
+
+fn differences(app: &App) -> Element<'_, Msg> {
     let state = &app.sync;
-    let diff: Vec<Element<'_, Msg>> = state
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| diff_row(i, r))
-        .collect();
-    let pending: Vec<Element<'_, Msg>> = state
-        .pending
-        .iter()
-        .map(|item| {
-            let details = match (item.attempts, item.last_error.as_deref()) {
-                (0, _) => "Waiting to be sent".to_owned(),
-                (n, Some(error)) => format!("{n} attempts, last error: {error}"),
-                (n, None) => format!("{n} attempts"),
-            };
-            row![
-                ui::icon(Icon::Clock, 16.0, theme::WARN),
-                column![
-                    text(format!("Change for AniList entry {}", item.media_id))
-                        .size(theme::T_SMALL)
-                        .font(theme::MEDIUM),
-                    ui::muted(details),
-                ]
-                .spacing(2),
-            ]
-            .spacing(theme::S3)
-            .padding([theme::S2, theme::S2])
-            .align_y(Center)
-            .into()
-        })
-        .collect();
-    let log: Vec<Element<'_, Msg>> = state
-        .log
-        .iter()
-        .map(|entry| {
-            let (glyph, color) = if entry.ok {
-                (Icon::Check, theme::OK)
-            } else {
-                (Icon::Close, theme::BAD)
-            };
-            row![
-                ui::icon(glyph, 14.0, color),
-                text(ui::ellipsize(&entry.message, 110))
-                    .size(theme::T_SMALL)
-                    .color(if entry.ok { theme::TEXT } else { theme::BAD })
-                    .width(Fill),
-                ui::muted(when(entry.at)),
-            ]
-            .spacing(theme::S3)
-            .padding([7.0, theme::S2])
-            .align_y(Center)
-            .into()
-        })
-        .collect();
-    let changes = diff.len();
-    let summary: Element<'_, Msg> = if !diff.is_empty() {
-        group(diff)
-    } else if state.busy {
-        container(ui::muted("Comparing Jellyfin and AniList…"))
+    let note = |content: Element<'static, Msg>| {
+        container(content)
             .padding(theme::S4)
             .width(Fill)
             .style(theme::surface)
             .into()
+    };
+    let content: Element<'_, Msg> = if !state.rows.is_empty() {
+        let rows = state.rows.iter().enumerate();
+        group(rows.map(|(i, r)| diff_row(app, i, r)).collect())
+    } else if state.busy {
+        note(ui::muted("Comparing Jellyfin and AniList…"))
     } else {
-        container(
+        note(
             row![
                 ui::icon(Icon::Knot, 20.0, theme::TRACK),
                 text("Jellyfin and AniList agree.").size(theme::T_BODY),
             ]
             .spacing(theme::S3)
-            .align_y(Center),
-        )
-        .padding(theme::S4)
-        .width(Fill)
-        .style(theme::surface)
-        .into()
-    };
-    let mut body = column![
-        ui::page_header(
-            "Sync",
-            Some(
-                "Compare what you watched in Jellyfin with your AniList progress and choose which side wins for each title."
-                    .to_owned()
-            ),
-            vec![
-                ui::tool(
-                    Icon::Sync,
-                    "Compare again",
-                    Some(Msg::Reload),
-                    theme::secondary,
-                    theme::TEXT
-                ),
-                ui::tool(
-                    Icon::Check,
-                    "Apply changes",
-                    (changes > 0 && !state.busy).then_some(Msg::Apply),
-                    theme::primary,
-                    theme::BG
-                ),
-            ],
-        ),
-        ui::section(ui::heading_count("Differences", changes), summary),
-    ]
-    .spacing(theme::S5)
-    .padding(iced::Padding {
-        top: theme::S5,
-        right: ui::PAGE_PADDING,
-        bottom: theme::S6,
-        left: ui::PAGE_PADDING,
-    });
-    if !pending.is_empty() {
-        let count = pending.len();
-        body = body.push(ui::section(
-            row![
-                ui::heading_count("Waiting to be sent", count),
-                ui::spacer(),
-                ui::quiet("Retry now", Msg::Flush)
-            ]
             .align_y(Center)
             .into(),
-            group(pending),
-        ));
-    }
-    let history: Element<'_, Msg> = if log.is_empty() {
-        ui::muted("Nothing synced yet.")
-    } else {
-        group(log)
+        )
     };
-    body = body.push(ui::section(ui::heading("History"), history));
+    ui::section(ui::heading_count("Differences", state.rows.len()), content)
+}
+
+/// Changes that AniList has not taken yet.
+fn waiting(state: &State) -> Option<Element<'_, Msg>> {
+    if state.pending.is_empty() {
+        return None;
+    }
+    let rows = state.pending.iter().map(|item| {
+        let details = match (item.attempts, item.last_error.as_deref()) {
+            (0, _) => "Waiting to be sent".to_owned(),
+            (n, Some(error)) => format!("{n} attempts, last error: {error}"),
+            (n, None) => format!("{n} attempts"),
+        };
+        row![
+            ui::icon(Icon::Clock, 16.0, theme::WARN),
+            column![
+                text(format!("Change for AniList entry {}", item.media_id))
+                    .size(theme::T_SMALL)
+                    .font(theme::MEDIUM),
+                ui::muted(details),
+            ]
+            .spacing(2),
+        ]
+        .spacing(theme::S3)
+        .padding([theme::S2, theme::S2])
+        .align_y(Center)
+        .into()
+    });
+    let heading = row![
+        ui::heading_count("Waiting to be sent", state.pending.len()),
+        ui::spacer(),
+        ui::quiet("Retry now", Msg::Flush)
+    ]
+    .align_y(Center);
+    Some(ui::section(heading.into(), group(rows.collect())))
+}
+
+fn history(state: &State) -> Element<'_, Msg> {
+    let rows = state.log.iter().map(|entry| {
+        let (glyph, color, words) = if entry.ok {
+            (Icon::Check, theme::OK, theme::TEXT)
+        } else {
+            (Icon::Close, theme::BAD, theme::BAD)
+        };
+        row![
+            ui::icon(glyph, 14.0, color),
+            column![
+                text(ui::ellipsize(&entry.message, 110))
+                    .size(theme::T_SMALL)
+                    .color(words),
+                text(when(entry.at))
+                    .size(theme::T_LABEL)
+                    .color(theme::TEXT_3),
+            ]
+            .spacing(2)
+            .width(Fill),
+        ]
+        .spacing(theme::S3)
+        .padding([7.0, theme::S2])
+        .align_y(Center)
+        .into()
+    });
+    let content = if state.log.is_empty() {
+        ui::card(ui::muted("Nothing synced yet."))
+    } else {
+        group(rows.collect())
+    };
+    ui::section(ui::heading("History"), content)
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let state = &app.sync;
+    let hint = "Where Jellyfin and AniList differ, choose which side is right.";
+    let bar = ui::page_bar(
+        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
+        vec![
+            ui::tool(
+                Icon::Sync,
+                "Compare again",
+                Some(Msg::Reload),
+                theme::secondary,
+                theme::TEXT,
+            ),
+            ui::tool(
+                Icon::Check,
+                "Apply changes",
+                (!state.rows.is_empty() && !state.busy).then_some(Msg::Apply),
+                theme::primary,
+                theme::BG,
+            ),
+        ],
+    );
+    let content = responsive(move |size| {
+        let now = column![differences(app)]
+            .push(waiting(state))
+            .spacing(theme::S5);
+        if size.width >= TWO_COLUMNS {
+            row![
+                now.width(iced::FillPortion(2)),
+                container(history(state)).width(Fill)
+            ]
+            .spacing(theme::S5)
+            .into()
+        } else {
+            column![now, history(state)].spacing(theme::S5).into()
+        }
+    })
+    .height(iced::Shrink);
+    let body = column![bar, content]
+        .spacing(theme::S5)
+        .padding(iced::Padding {
+            top: theme::S2,
+            right: ui::PAGE_PADDING,
+            bottom: theme::S6,
+            left: ui::PAGE_PADDING,
+        });
     let page: Element<'_, Msg> = ui::scroll(body);
     page.map(Message::Sync)
 }

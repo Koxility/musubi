@@ -11,7 +11,7 @@ use musubi_core::domain::ListStatus;
 // Surfaces, from back to front.
 /// The page.
 pub const BG: Color = Color::from_rgb8(0x0a, 0x0a, 0x0a);
-/// One step lighter: the sidebar, cards, inputs, dialogs.
+/// One step lighter: cards, inputs, dialogs.
 pub const SURFACE: Color = Color::from_rgb8(0x14, 0x14, 0x14);
 /// Hovered and selected things, and fills inside a surface.
 pub const HOVER: Color = Color::from_rgb8(0x1c, 0x1c, 0x1c);
@@ -21,7 +21,8 @@ pub const LINE: Color = Color::from_rgb8(0x26, 0x26, 0x26);
 // Text. `TEXT_3` is also the border of a hovered or focused control.
 pub const TEXT: Color = Color::from_rgb8(0xf5, 0xf5, 0xf5);
 pub const TEXT_2: Color = Color::from_rgb8(0xa1, 0xa1, 0xa1);
-pub const TEXT_3: Color = Color::from_rgb8(0x6b, 0x6b, 0x6b);
+/// 5.3:1 on `BG`, 4.9:1 on `SURFACE`: still readable as small text.
+pub const TEXT_3: Color = Color::from_rgb8(0x84, 0x84, 0x84);
 
 // State only. There is no brand colour: primary actions are `TEXT` on `BG`.
 pub const OK: Color = Color::from_rgb8(0x3e, 0xcf, 0x8e);
@@ -36,6 +37,9 @@ pub const INFO: Color = Color::from_rgb8(0x4c, 0x8d, 0xff);
 pub const WATCH: Color = Color::from_rgb8(0xf2, 0x5f, 0x7a);
 /// "Track": lists, status and sync with AniList. A cyan teal, apart from the green `OK`.
 pub const TRACK: Color = Color::from_rgb8(0x38, 0xc6, 0xd0);
+
+/// What comes from the user's Kura server, in Kura's own accent. Used like the cords.
+pub const KURA: Color = Color::from_rgb8(0x8b, 0x7c, 0xff);
 
 const REPEAT: Color = Color::from_rgb8(0xa4, 0x8c, 0xf2);
 const PLANNED: Color = Color::from_rgb8(0x8a, 0x94, 0xa6);
@@ -75,9 +79,6 @@ pub const T_PAGE: f32 = 32.0;
 pub const T_HERO: f32 = 48.0;
 
 // Motion. Short and eased out: things settle, they do not bounce.
-/// Layout changes such as the sidebar sliding away.
-pub const MOTION: Duration = Duration::from_millis(220);
-
 /// Fades of pages and covers.
 pub const FADE: Duration = Duration::from_millis(140);
 
@@ -92,7 +93,7 @@ pub const fn alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
 }
 
-/// The colour of a list status, the same everywhere: sidebar, rows, statistics.
+/// The colour of a list status, the same everywhere: chips, rows, statistics.
 pub fn status_color(status: ListStatus) -> Color {
     match status {
         ListStatus::Current => TRACK,

@@ -9,8 +9,9 @@ use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{anilist, theme, ui};
 
-const BANNER_HEIGHT: f32 = 190.0;
-const AVATAR: f32 = 96.0;
+/// Tall enough to run under the bar at the top.
+const BANNER_HEIGHT: f32 = 320.0;
+const AVATAR: f32 = 120.0;
 /// Höhe der Säulen in den Diagrammen.
 const CHART_HEIGHT: f32 = 120.0;
 
@@ -100,6 +101,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     Task::none()
 }
 
+/// Whether the page starts with the banner.
+pub fn has_banner(app: &App) -> bool {
+    app.auth.anilist_logged_in && app.profile.profile.is_some()
+}
+
 fn want(key: ImageKey) -> Msg {
     Msg::WantImage(key)
 }
@@ -178,7 +184,7 @@ fn header<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
     let identity = row![
         avatar,
         column![
-            text(&profile.name).size(theme::T_PAGE).font(theme::DISPLAY),
+            text(&profile.name).size(theme::T_HERO).font(theme::DISPLAY),
             ui::muted(status),
         ]
         .spacing(2),

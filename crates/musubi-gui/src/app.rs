@@ -4,22 +4,20 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use iced::animation::Easing;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::image::Handle;
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::widget::{Space, button, column, container, row, stack, text};
-use iced::{Animation, Center, Color, Element, Fill, Subscription, Task, Theme};
+use iced::widget::{Space, column, container, row, stack, text};
+use iced::{Element, Fill, Subscription, Task, Theme};
 use musubi_core::domain::MediaKind;
 use musubi_core::{AuthStatus, Config, Core, CoreEvent, PlayerCommand, Service};
 use tokio::sync::broadcast;
 
-use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
-    theme, updates, video, whats_new, window,
+    anilist, downloads, finished, home, kura, library, mapping, profile, settings, setup, sync,
+    theme, topbar, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -27,13 +25,6 @@ const TOAST_SECONDS: u64 = 5;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Git-Stand dieses Builds, gesetzt von `build.rs`.
 pub const COMMIT: &str = env!("MUSUBI_COMMIT");
-/// Width of the navigation rail.
-/// Kura's `--rail`.
-const RAIL_WIDTH: f32 = 208.0;
-const NAV_ICON: f32 = 16.0;
-const MENU_ICON: f32 = 18.0;
-/// Width of what is left of a hidden rail: the menu button and the rail's side padding.
-const RAIL_HIDDEN: f32 = MENU_ICON * 1.8 + 2.0 * theme::S2;
 const SEEK_STEP: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,11 +37,24 @@ pub enum Page {
     Settings,
     Profile,
     Downloads,
+    KuraDiscover,
+    KuraCalendar,
+    KuraRequests,
 }
 
-/// Order of the shortcuts Ctrl+1 to Ctrl+8. New pages go at the end, so the shortcuts
-/// people know stay the same.
-const NAVIGATION: [(Page, &str); 8] = [
+impl Page {
+    /// Whether the page only exists while a Kura server is connected.
+    pub fn needs_kura(self) -> bool {
+        matches!(
+            self,
+            Self::KuraDiscover | Self::KuraCalendar | Self::KuraRequests
+        )
+    }
+}
+
+/// Order of the shortcuts Ctrl+1 to Ctrl+9. New pages go at the end, so the shortcuts
+/// people know stay the same. Pages after the ninth have none.
+pub const NAVIGATION: [(Page, &str); 11] = [
     (Page::Home, "Home"),
     (Page::Library, "Library"),
     (Page::AniList, "AniList"),
@@ -59,34 +63,13 @@ const NAVIGATION: [(Page, &str); 8] = [
     (Page::Settings, "Settings"),
     (Page::Profile, "Profile"),
     (Page::Downloads, "Downloads"),
+    (Page::KuraDiscover, "Discover"),
+    (Page::KuraCalendar, "Calendar"),
+    (Page::KuraRequests, "Requests"),
 ];
 
-/// A group of the sidebar: name, cord colour and its pages.
-type RailGroup = (&'static str, Color, &'static [(Page, Icon)]);
-
-/// The sidebar in four groups, each with its cord colour.
-const RAIL: [RailGroup; 4] = [
-    (
-        "Watch",
-        theme::WATCH,
-        &[(Page::Home, Icon::Home), (Page::Library, Icon::Library)],
-    ),
-    (
-        "Track",
-        theme::TRACK,
-        &[(Page::AniList, Icon::List), (Page::Profile, Icon::Profile)],
-    ),
-    ("Offline", theme::TEXT, &[(Page::Downloads, Icon::Download)]),
-    (
-        "Connect",
-        theme::TEXT,
-        &[(Page::Mapping, Icon::Link), (Page::Sync, Icon::Sync)],
-    ),
-];
-
-const SHORTCUTS: [(&str, &str); 13] = [
-    ("Ctrl+1 to 8", "Switch page"),
-    ("Ctrl+B", "Show or hide the sidebar"),
+const SHORTCUTS: [(&str, &str); 12] = [
+    ("Ctrl+1 to 9", "Switch page"),
     ("Ctrl+R", "Refresh"),
     (
         "Space, Left / Right, F, M",
@@ -111,10 +94,12 @@ pub enum Message {
     Tick,
     Escape,
     ToggleHelp,
-    ToggleSidebar,
+    ToggleMenu,
+    Resized(iced::Size),
     /// A frame of a running animation.
     Frame(Instant),
     Core(CoreEvent),
+    WantImage(ImageKey),
     ImageLoaded(ImageKey, Result<Handle, String>),
     Notify(Result<(), String>),
     Home(home::Msg),
@@ -125,6 +110,7 @@ pub enum Message {
     Settings(settings::Msg),
     Profile(profile::Msg),
     Downloads(downloads::Msg),
+    Kura(kura::Msg),
     Setup(setup::Msg),
     Update(updates::Msg),
     Finished(finished::Msg),
@@ -148,6 +134,7 @@ pub struct App {
     pub settings: settings::State,
     pub profile: profile::State,
     pub downloads: downloads::State,
+    pub kura: kura::State,
     pub setup: Option<setup::State>,
     /// The window, unless Musubi runs in the tray only.
     pub window: Option<iced::window::Id>,
@@ -169,8 +156,10 @@ pub struct App {
     help: bool,
     /// Time of the last animation frame; every animated value is read at this instant.
     pub frame: Instant,
-    /// Whether the navigation rail is shown; animates its width.
-    rail: Animation<bool>,
+    /// The account menu is open.
+    pub menu: bool,
+    /// Size of the window; the bar at the top adapts to it.
+    pub size: iced::Size,
     /// When the visible view last changed; it fades in from then.
     view_changed_at: Instant,
 }
@@ -216,6 +205,8 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
             Key::Character("f") => Some(video::Key::Fullscreen),
             Key::Character("m") => Some(video::Key::Mute),
             Key::Character("s") => Some(video::Key::Skip),
+            Key::Named(Named::ArrowUp) => return Some(Message::Kura(kura::Msg::Move(-1))),
+            Key::Named(Named::ArrowDown) => return Some(Message::Kura(kura::Msg::Move(1))),
             _ => None,
         };
         if let Some(video_key) = video_key {
@@ -236,7 +227,6 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
         }
         Key::Character(c) if modifiers.control() => match c {
             "r" => Some(Message::Refresh),
-            "b" => Some(Message::ToggleSidebar),
             "p" => player(PlayerCommand::TogglePause),
             "." => player(PlayerCommand::Next),
             "," => player(PlayerCommand::Previous),
@@ -291,6 +281,7 @@ impl App {
             settings: settings::State::new(&config, core.autostart()),
             profile: profile::State::default(),
             downloads: downloads::State::default(),
+            kura: kura::State::default(),
             updates: updates::State::default(),
             finished: finished::State::default(),
             now: unix_now(),
@@ -301,9 +292,8 @@ impl App {
             help: false,
             frame: Instant::now(),
             view_changed_at: Instant::now(),
-            rail: Animation::new(!config.ui.sidebar_collapsed)
-                .duration(theme::MOTION)
-                .easing(Easing::EaseOutCubic),
+            menu: false,
+            size: window::SIZE,
             auth,
             config,
             core,
@@ -342,6 +332,7 @@ impl App {
             Subscription::run_with(CoreHandle(self.core.clone()), core_events),
             keyboard::listen().filter_map(on_key),
             window::subscription(),
+            iced::window::resize_events().map(|(_, size)| Message::Resized(size)),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             video::subscription(&self.video, self.video_link.as_ref()),
             if self.page == Page::Home && !self.video.is_active() {
@@ -360,8 +351,7 @@ impl App {
     /// Whether anything on screen is in motion. Frames are only requested meanwhile, so an
     /// idle window costs nothing.
     fn animating(&self) -> bool {
-        self.rail.is_animating(self.frame)
-            || self.images.fading()
+        self.images.fading()
             || home::gliding(&self.home)
             || self.frame.saturating_duration_since(self.view_changed_at) < theme::FADE
     }
@@ -455,6 +445,9 @@ impl App {
             CoreEvent::AuthRequired(Service::Jellyfin) => {
                 self.toast("Jellyfin session expired, please log in again", false);
             }
+            CoreEvent::AuthRequired(Service::Kura) => {
+                self.toast("Kura no longer accepts the API key", false);
+            }
             CoreEvent::TokenExpiring { days } => {
                 self.toast(
                     format!("AniList token expires in {days} days, please log in again"),
@@ -474,11 +467,16 @@ impl App {
         self.library.detail = None;
         self.anilist.close_modal();
         self.mapping.close_modal();
+        self.kura.close_modal();
         self.help = false;
+        self.menu = false;
     }
 
     /// Wechselt die Seite und lädt ihre Daten neu.
     fn navigate(&mut self, page: Page) -> Task<Message> {
+        if page.needs_kura() && self.auth.kura.is_none() {
+            return Task::none();
+        }
         self.reset_view(page);
         match page {
             Page::Home => home::load(self),
@@ -487,18 +485,27 @@ impl App {
             Page::Sync => sync::load(self),
             Page::Profile => profile::load(self),
             Page::Downloads => downloads::load(self),
+            Page::KuraDiscover => Task::batch([
+                kura::load(self, false),
+                iced::widget::operation::focus(ui::KURA_SEARCH),
+            ]),
+            Page::KuraCalendar | Page::KuraRequests => kura::load(self, false),
             Page::AniList | Page::Settings => Task::none(),
         }
     }
 
     fn on_escape(&mut self) -> Task<Message> {
-        if self.help {
+        if self.menu {
+            self.menu = false;
+        } else if self.help {
             self.help = false;
         } else if whats_new::close(self)
             || self.updates.close_modal()
             || self.anilist.close_modal()
             || self.mapping.close_modal()
             || self.finished.close_modal()
+            || self.kura.close_modal()
+            || (self.page == Page::KuraDiscover && self.kura.clear_search())
         {
         } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
             return self.close_detail();
@@ -553,12 +560,14 @@ impl App {
         match message {
             Message::Navigate(page) => return self.navigate(page),
             Message::Refresh => {
+                self.menu = false;
                 let profile = if self.page == Page::Profile {
                     profile::load(self)
                 } else {
                     Task::none()
                 };
-                return Task::batch([self.load_everything(), profile]);
+                let kura = kura::load(self, true);
+                return Task::batch([self.load_everything(), profile, kura]);
             }
             Message::Tick => {
                 self.now = unix_now();
@@ -569,18 +578,18 @@ impl App {
                 {
                     self.toast = None;
                 }
+                return kura::tick(self);
             }
             Message::Escape if self.video.is_active() => {
                 return video::update(self, video::Msg::Stop);
             }
             Message::Escape => return self.on_escape(),
-            Message::ToggleHelp => self.help = !self.help,
-            Message::ToggleSidebar => {
-                let shown = !self.rail.value();
-                self.frame = Instant::now();
-                self.rail.go_mut(shown, self.frame);
-                self.remember(|config| config.ui.sidebar_collapsed = !shown);
+            Message::ToggleHelp => {
+                self.menu = false;
+                self.help = !self.help;
             }
+            Message::ToggleMenu => self.menu = !self.menu,
+            Message::Resized(size) => self.size = size,
             Message::Frame(at) => {
                 let dt = at.saturating_duration_since(self.frame);
                 self.frame = at;
@@ -588,6 +597,7 @@ impl App {
                 return home::frame(self, dt);
             }
             Message::Core(event) => return self.on_core_event(event),
+            Message::WantImage(key) => return self.want_image(key),
             Message::ImageLoaded(key, result) => self.images.loaded(key, result),
             Message::Notify(result) => self.report(result),
             Message::Home(msg) => return home::update(self, msg),
@@ -598,11 +608,15 @@ impl App {
             Message::Settings(msg) => return settings::update(self, msg),
             Message::Profile(msg) => return profile::update(self, msg),
             Message::Downloads(msg) => return downloads::update(self, msg),
+            Message::Kura(msg) => return kura::update(self, msg),
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
             Message::Finished(msg) => return finished::update(self, msg),
             Message::Window(msg) => return window::update(self, msg),
-            Message::WhatsNew(msg) => return whats_new::update(self, msg),
+            Message::WhatsNew(msg) => {
+                self.menu = false;
+                return whats_new::update(self, msg);
+            }
             Message::Video(msg) => return video::update(self, msg),
             Message::Player(command) => {
                 let core = self.core.clone();
@@ -613,205 +627,6 @@ impl App {
             }
         }
         Task::none()
-    }
-
-    fn label(page: Page) -> &'static str {
-        NAVIGATION
-            .iter()
-            .find(|(p, _)| *p == page)
-            .map_or("", |(_, label)| label)
-    }
-
-    fn nav_item(&self, page: Page, glyph: Icon, cord: Color) -> Element<'_, Message> {
-        let active = self.page == page;
-        let tint = if active { theme::TEXT } else { theme::TEXT_2 };
-        // The narrow bar on the left shows the active page in the colour of its group.
-        let marker = container(Space::new())
-            .width(3)
-            .height(theme::S4)
-            .style(theme::solid(
-                if active { cord } else { Color::TRANSPARENT },
-                theme::PILL,
-            ));
-        button(
-            row![
-                marker,
-                ui::icon(glyph, NAV_ICON, tint),
-                text(Self::label(page))
-                    .size(theme::T_SMALL)
-                    .font(theme::MEDIUM),
-            ]
-            .spacing(theme::S3)
-            .align_y(Center),
-        )
-        .width(Fill)
-        .padding(iced::Padding {
-            top: theme::S2,
-            right: theme::S3,
-            bottom: theme::S2,
-            left: 0.0,
-        })
-        .style(theme::nav_button(active))
-        .on_press(Message::Navigate(page))
-        .into()
-    }
-
-    fn account_line<'a>(
-        service: &'a str,
-        user: Option<&'a str>,
-        cord: Color,
-    ) -> Element<'a, Message> {
-        row![
-            container(Space::new())
-                .width(6)
-                .height(6)
-                .style(theme::solid(
-                    if user.is_some() { cord } else { theme::TEXT_3 },
-                    3.0,
-                )),
-            text(ui::ellipsize(user.unwrap_or(service), 22))
-                .size(theme::T_LABEL)
-                .color(if user.is_some() {
-                    theme::TEXT_2
-                } else {
-                    theme::TEXT_3
-                }),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center)
-        .into()
-    }
-
-    fn menu_button(&self) -> Element<'_, Message> {
-        ui::icon_button(
-            Icon::Menu,
-            MENU_ICON,
-            theme::TEXT_2,
-            Some(Message::ToggleSidebar),
-            if self.rail.value() {
-                "Hide sidebar (Ctrl+B)"
-            } else {
-                "Show sidebar (Ctrl+B)"
-            },
-            theme::quiet,
-        )
-    }
-
-    fn navigation(&self) -> Element<'_, Message> {
-        let brand = row![
-            self.menu_button(),
-            logo::mark(28.0),
-            text("Musubi")
-                .size(theme::T_SECTION)
-                .font(theme::DISPLAY)
-                .color(theme::TEXT),
-        ]
-        .spacing(theme::S3)
-        .align_y(Center);
-        let mut groups = column![].spacing(theme::S5);
-        for (name, cord, pages) in RAIL {
-            let items = pages
-                .iter()
-                .map(|(page, glyph)| self.nav_item(*page, *glyph, cord));
-            groups = groups.push(
-                column![
-                    container(
-                        text(name)
-                            .size(theme::T_LABEL)
-                            .font(theme::MEDIUM)
-                            .color(theme::TEXT_3)
-                    )
-                    .padding(iced::padding::left(theme::S4 - 1.0)),
-                    column(items).spacing(2),
-                ]
-                .spacing(theme::S2),
-            );
-        }
-        let matching: Element<'_, Message> = match self.mapping.progress() {
-            Some((done, total)) => container(
-                column![
-                    ui::muted(format!("Matching {done} of {total}")),
-                    ui::bar(done as f32 / total.max(1) as f32, theme::TRACK, 3.0),
-                ]
-                .spacing(6),
-            )
-            .padding([0.0, theme::S4])
-            .into(),
-            None => Space::new().into(),
-        };
-        // Shows which build runs, e.g. whether the launcher still opens an old binary.
-        let version = text(format!("v{VERSION} · {COMMIT}"))
-            .size(theme::T_CAPTION)
-            .font(theme::MONO)
-            .color(theme::TEXT_3);
-        let mut footer = column![
-            Self::account_line("Jellyfin", self.auth.jellyfin_user.as_deref(), theme::WATCH),
-            Self::account_line("AniList", self.auth.anilist_user.as_deref(), theme::TRACK),
-            version,
-        ]
-        .spacing(6)
-        .padding([0.0, theme::S4]);
-        // Directly under the version, and only when a newer one is out.
-        if let Some(badge) = updates::badge(&self.updates) {
-            footer = footer.push(badge);
-        }
-        let rail = container(
-            column![
-                container(brand).padding(iced::Padding {
-                    top: theme::S2,
-                    right: 0.0,
-                    bottom: theme::S3,
-                    // The menu button keeps its place when the rail hides.
-                    left: 0.0,
-                }),
-                groups,
-                Space::new().height(Fill),
-                matching,
-                self.nav_item(Page::Settings, Icon::Settings, theme::TEXT),
-                ui::divider(),
-                footer,
-            ]
-            .spacing(theme::S4),
-        )
-        .padding(iced::Padding {
-            top: theme::S4,
-            right: theme::S2,
-            bottom: theme::S4,
-            left: theme::S2,
-        })
-        .width(RAIL_WIDTH)
-        .height(Fill)
-        .style(theme::rail);
-        // Hidden, only the menu button is left. On the way there the full rail slides out
-        // of a narrowing window, so nothing reflows.
-        let rail: Element<'_, Message> = if self.rail.value() || self.rail.is_animating(self.frame)
-        {
-            container(rail)
-                .width(self.rail.interpolate(RAIL_HIDDEN, RAIL_WIDTH, self.frame))
-                .clip(true)
-                .into()
-        } else {
-            container(self.menu_button())
-                .padding(iced::Padding {
-                    // Where the button sits in the open rail: centred on the logo.
-                    top: theme::S4 + theme::S2 + 3.0,
-                    right: theme::S2,
-                    bottom: theme::S4,
-                    left: theme::S2,
-                })
-                .width(RAIL_HIDDEN)
-                .height(Fill)
-                .style(theme::rail)
-                .into()
-        };
-        row![
-            rail,
-            container(Space::new())
-                .width(1)
-                .height(Fill)
-                .style(theme::line)
-        ]
-        .into()
     }
 
     /// Ob die Detailansicht zur aktuellen Seite gehört.
@@ -847,6 +662,16 @@ impl App {
         .into()
     }
 
+    /// Whether the visible page has a picture at its top edge.
+    fn runs_under_bar(&self) -> bool {
+        self.shows_detail()
+            || match self.page {
+                Page::Home => home::has_stage(self),
+                Page::Profile => profile::has_banner(self),
+                _ => false,
+            }
+    }
+
     fn page_content(&self) -> Element<'_, Message> {
         match self.page {
             Page::Home | Page::Library | Page::AniList | Page::Downloads if self.shows_detail() => {
@@ -860,6 +685,7 @@ impl App {
             Page::Settings => settings::view(self),
             Page::Profile => profile::view(self),
             Page::Downloads => downloads::view(self),
+            Page::KuraDiscover | Page::KuraCalendar | Page::KuraRequests => kura::view(self),
         }
     }
 
@@ -906,11 +732,19 @@ impl App {
                 .height(Fill)
                 .into();
         }
-        let shell = row![
-            self.navigation(),
-            container(self.page_view()).width(Fill).height(Fill)
-        ]
-        .align_y(Center);
+        // Pages with a large picture run under the bar, the others start below it.
+        let top = if self.runs_under_bar() {
+            0.0
+        } else {
+            topbar::height(self)
+        };
+        let shell = stack![
+            container(self.page_view())
+                .width(Fill)
+                .height(Fill)
+                .padding(iced::padding::top(top)),
+            topbar::view(self),
+        ];
         let help = self.help.then(|| {
             ui::modal(
                 "Keyboard shortcuts",
@@ -924,8 +758,10 @@ impl App {
             )
         });
         stack![shell]
+            .push(topbar::menu(self))
             .push(anilist::dialog(self))
             .push(mapping::dialog(self))
+            .push(kura::dialog(self))
             .push(updates::dialog(self))
             .push(finished::dialog(self))
             .push(whats_new::dialog(self))
@@ -965,22 +801,6 @@ mod tests {
             .await
             .unwrap();
         App::boot(core, None, false).0
-    }
-
-    #[tokio::test]
-    async fn hiding_the_sidebar_is_remembered() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = app(dir.path()).await;
-        assert!(app.rail.value());
-
-        let _ = app.update(Message::ToggleSidebar);
-
-        assert!(!app.rail.value());
-        assert!(app.animating());
-        assert!(app.core.config().ui.sidebar_collapsed);
-        let again = App::boot(app.core.clone(), None, false).0;
-        assert!(!again.rail.value());
-        assert!(!again.rail.is_animating(again.frame));
     }
 
     fn show() -> LibraryItem {
@@ -1172,7 +992,7 @@ mod tests {
         let _ = library::open_detail(&mut app, show());
         assert!(!app.scroll.contains_key(ui::DETAIL_SCROLL));
 
-        // A click in the sidebar starts over.
+        // A click in the bar starts over.
         let _ = app.update(Message::Navigate(Page::Library));
         assert!(app.scroll.is_empty());
     }
@@ -1227,6 +1047,22 @@ mod tests {
         assert!(app.shows_detail());
     }
 
+    #[tokio::test]
+    async fn kura_pages_do_not_open_without_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Settings;
+        let _ = app.update(Message::Navigate(Page::KuraDiscover));
+        assert_eq!(app.page, Page::Settings);
+
+        app.auth.kura = Some(musubi_core::domain::KuraAccount {
+            name: "eden".to_owned(),
+            admin: false,
+        });
+        let _ = app.update(Message::Navigate(Page::KuraDiscover));
+        assert_eq!(app.page, Page::KuraDiscover);
+    }
+
     #[test]
     fn number_shortcuts_switch_pages_and_ignore_zero() {
         let two = press(Key::Character("2".into()), keyboard::Modifiers::CTRL);
@@ -1236,7 +1072,8 @@ mod tests {
         assert!(matches!(seven, Some(Message::Navigate(Page::Profile))));
         let eight = press(Key::Character("8".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(eight, Some(Message::Navigate(Page::Downloads))));
-        assert!(press(Key::Character("9".into()), keyboard::Modifiers::CTRL).is_none());
+        let nine = press(Key::Character("9".into()), keyboard::Modifiers::CTRL);
+        assert!(matches!(nine, Some(Message::Navigate(Page::KuraDiscover))));
         assert!(press(Key::Character("2".into()), keyboard::Modifiers::empty()).is_none());
     }
 }

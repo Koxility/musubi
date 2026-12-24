@@ -13,6 +13,7 @@ workspace = true
 musubi-domain.workspace = true
 musubi-jellyfin.workspace = true
 musubi-anilist.workspace = true
+musubi-kura.workspace = true
 musubi-player.workspace = true
 musubi-store.workspace = true
 tokio.workspace = true

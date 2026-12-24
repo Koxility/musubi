@@ -13,7 +13,12 @@ fn cache_name(prefix: &str, key: &str) -> String {
 }
 
 impl Core {
-    async fn store_image(&self, path: &PathBuf, bytes: &[u8]) -> Result<()> {
+    /// Where the copy of a picture lies or will lie.
+    pub(crate) fn image_path(&self, prefix: &str, key: &str) -> PathBuf {
+        self.inner.paths.images_dir().join(cache_name(prefix, key))
+    }
+
+    pub(crate) async fn store_image(&self, path: &PathBuf, bytes: &[u8]) -> Result<()> {
         let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
         tokio::fs::write(&tmp, bytes).await?;
         tokio::fs::rename(&tmp, path).await?;
@@ -46,6 +51,35 @@ impl Core {
         if !path.exists() {
             let session = self.require_jellyfin()?;
             let bytes = session.client.backdrop(item_id, 1920).await?;
+            self.store_image(&path, &bytes).await?;
+        }
+        Ok(path)
+    }
+
+    /// Path to the profile picture of the logged-in Jellyfin user. It is fetched every time,
+    /// so a new one shows after a restart; without the server the last copy is used.
+    pub async fn avatar(&self) -> Result<PathBuf> {
+        let session = self.require_jellyfin()?;
+        let path = self.image_path("jf-user", &session.user_id);
+        match session.client.avatar(&session.user_id).await {
+            Ok(bytes) => self.store_image(&path, &bytes).await?,
+            // The user has none, or removed it.
+            Err(error @ musubi_jellyfin::Error::Http { status: 404, .. }) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(error.into());
+            }
+            Err(error) if !path.exists() => return Err(error.into()),
+            Err(_) => {}
+        }
+        Ok(path)
+    }
+
+    /// Path to the title picture of a Jellyfin item. Fails for items without one.
+    pub async fn logo(&self, item_id: &str) -> Result<PathBuf> {
+        let path = self.image_path("jf-logo", item_id);
+        if !path.exists() {
+            let session = self.require_jellyfin()?;
+            let bytes = session.client.logo(item_id, 800).await?;
             self.store_image(&path, &bytes).await?;
         }
         Ok(path)

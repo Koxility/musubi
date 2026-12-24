@@ -1,7 +1,8 @@
 //! Library as a grid or a list, and the detail page of a title.
 
 use iced::widget::{
-    Space, button, center, column, container, pick_list, responsive, row, stack, text, text_input,
+    Space, button, center, column, container, hover, pick_list, responsive, row, stack, text,
+    text_input,
 };
 use iced::{Bottom, Center, Color, Element, Fill, Task};
 use musubi_core::domain::{DownloadState, Episode, ListEntry, ListStatus, MediaKind};
@@ -14,7 +15,7 @@ use musubi_core::{EpisodeRow, LibraryRow, ViewConfig, ViewMode, ViewSize};
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{anilist, downloads, mapping, theme, ui};
+use crate::{anilist, downloads, mapping, theme, topbar, ui};
 
 /// Inset of the cards, so the hover surface shows around the poster.
 const CARD_PADDING: f32 = 6.0;
@@ -37,8 +38,10 @@ fn thumb_size(size: ViewSize) -> (f32, f32) {
     }
 }
 const GAP: f32 = theme::S2;
-const BACKDROP_HEIGHT: f32 = 500.0;
-const THUMB: (f32, f32) = (208.0, 117.0);
+const BACKDROP_HEIGHT: f32 = 620.0;
+const POSTER: (f32, f32) = (240.0, 360.0);
+/// Narrowest picture of an episode; the columns share what is left.
+const EPISODE_MIN: f32 = 270.0;
 const ALL_LIBRARIES: &str = "All libraries";
 const ALL_GENRES: &str = "All genres";
 const ALL_YEARS: &str = "All years";
@@ -578,14 +581,6 @@ fn toolbar(state: &State, shown: usize) -> Element<'_, Msg> {
         1 => "1 title".to_owned(),
         n => format!("{n} titles"),
     };
-    let title = row![
-        ui::page_title("Library"),
-        container(ui::muted(count)).padding(iced::padding::bottom(5)),
-        ui::spacer(),
-        search,
-    ]
-    .spacing(theme::S3)
-    .align_y(Bottom);
     let favorites = (
         FAVORITES.to_owned(),
         state.favorites,
@@ -608,6 +603,9 @@ fn toolbar(state: &State, shown: usize) -> Element<'_, Msg> {
         .align_y(Center)
         .into()
     };
+    let head = row![library, ui::spacer(), ui::muted(count), search]
+        .spacing(theme::S4)
+        .align_y(Center);
     let filters = row![
         row![
             choice(genres, &state.genre, Filter::Genre),
@@ -636,9 +634,7 @@ fn toolbar(state: &State, shown: usize) -> Element<'_, Msg> {
     ]
     .spacing(theme::S3)
     .align_y(Center);
-    column![title, column![library, ui::divider()], filters]
-        .spacing(theme::S4)
-        .into()
+    column![head, filters].spacing(theme::S3).into()
 }
 
 /// Round mark on a poster.
@@ -702,9 +698,13 @@ fn entry_line<'a>(entry: &ListEntry, max: usize) -> Element<'a, Msg> {
     .into()
 }
 
-fn poster_card<'a>(app: &'a App, row_data: &'a LibraryRow, size: ViewSize) -> Element<'a, Msg> {
+fn poster_card<'a>(
+    app: &'a App,
+    row_data: &'a LibraryRow,
+    size: ViewSize,
+    (width, height): (f32, f32),
+) -> Element<'a, Msg> {
     let item = &row_data.item;
-    let (width, height) = card_size(size);
     let key = item.has_poster.then(|| ImageKey::Poster(item.id.clone()));
     let image = ui::picture(&app.images, key, width, height, want);
     let image = ui::with_progress(image, watched_share(item), (width, height), theme::WATCH);
@@ -885,8 +885,12 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
     responsive(move |size| {
         let card = card_size(view.size).0 + 2.0 * CARD_PADDING;
         let columns = (((size.width + GAP) / (card + GAP)).floor() as usize).max(1);
+        // The covers grow into what is left of the line, so the grid reaches both edges.
+        let line = size.width - GAP * (columns - 1) as f32;
+        let width = (line / columns as f32 - 2.0 * CARD_PADDING).floor();
+        let cover = (width, (width * 1.5).floor());
         let lines = rows.chunks(columns).map(|chunk| {
-            row(chunk.iter().map(|r| poster_card(app, r, view.size)))
+            row(chunk.iter().map(|r| poster_card(app, r, view.size, cover)))
                 .spacing(GAP)
                 .into()
         });
@@ -906,7 +910,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let rows = visible(app);
     let page: Element<'_, Msg> = column![
         container(toolbar(&app.library, rows.len())).padding(iced::Padding {
-            top: theme::S5,
+            top: theme::S2,
             right: ui::PAGE_PADDING,
             bottom: 0.0,
             left: ui::PAGE_PADDING,
@@ -924,131 +928,126 @@ pub fn view(app: &App) -> Element<'_, Message> {
     page.map(Message::Library)
 }
 
-fn episode_row<'a>(
+fn episode_card<'a>(
     app: &'a App,
     item: &'a LibraryItem,
     row_data: &'a EpisodeRow,
+    width: f32,
 ) -> Element<'a, Msg> {
     let episode = &row_data.episode;
+    let size = (width, (width * 9.0 / 16.0).floor());
     let key = if episode.has_image {
         ImageKey::Poster(episode.id.clone())
     } else {
         ImageKey::Backdrop(item.id.clone())
     };
-    let image = ui::picture(&app.images, Some(key), THUMB.0, THUMB.1, want);
+    let image = ui::picture(&app.images, Some(key), size.0, size.1, want);
     let progress = episode
         .runtime_secs
         .filter(|r| *r > 0 && episode.position_secs > 0)
         .map(|r| episode.position_secs as f32 / r as f32);
-    let thumb = ui::with_progress(image, progress, THUMB, theme::WATCH);
-    let mut meta = row![].spacing(theme::S2).align_y(Center);
-    if let Some(runtime) = episode.runtime_secs {
-        meta = meta.push(ui::muted(format!("{} min", runtime / 60)));
-    }
+    let picture = ui::with_progress(image, progress, size, theme::WATCH);
+    let runtime = episode.runtime_secs.map(|runtime| {
+        container(
+            container(text(format!("{} min", runtime / 60)).size(theme::T_CAPTION))
+                .padding([3, 8])
+                .style(theme::on_picture),
+        )
+        .width(size.0)
+        .align_x(iced::Right)
+        .padding(theme::S2)
+    });
+    let play = Msg::Play(item.clone(), Some(episode.id.clone()));
+    let thumb = hover(
+        button(stack![picture].push(runtime))
+            .padding(0)
+            .style(theme::card_button)
+            .on_press(play.clone()),
+        center(
+            button(
+                center(ui::icon(Icon::Play, 22.0, theme::BG))
+                    .width(50)
+                    .height(50),
+            )
+            .padding(0)
+            .style(theme::play_overlay)
+            .on_press(play),
+        )
+        .width(size.0)
+        .height(size.1),
+    );
+    let mut marks = row![].spacing(theme::S1).align_y(Center);
     if episode.played {
-        meta = meta.push(ui::tag("Watched", theme::OK));
+        marks = marks.push(ui::tag("Watched", theme::OK));
     }
     if row_data.counted_on_anilist {
-        meta = meta.push(ui::tag("On AniList", theme::TRACK));
+        marks = marks.push(ui::tag("On AniList", theme::TRACK));
     }
     if let Some((_, number)) = row_data.anilist
         && number != episode.number
     {
-        meta = meta.push(ui::muted(format!("AniList episode {number}")));
+        marks = marks.push(ui::muted(format!("AniList {number}")));
     }
     let (watched_color, watched_tip) = if episode.played {
         (theme::OK, "Mark as unwatched")
     } else {
         (theme::TEXT_3, "Mark as watched")
     };
-    let play = Msg::Play(item.clone(), Some(episode.id.clone()));
-    row![
-        button(thumb)
-            .padding(0)
-            .style(theme::card_button)
-            .on_press(play.clone()),
-        column![
-            row![
-                text(episode.number.to_string())
-                    .size(theme::T_BODY)
-                    .font(theme::DISPLAY)
-                    .color(theme::TEXT_3)
-                    .width(28),
-                text(ui::ellipsize(&episode.name, 70))
-                    .size(theme::T_BODY)
-                    .font(theme::SEMIBOLD),
-            ]
-            .align_y(Center),
-            container(
-                column![
-                    meta,
-                    text(ui::ellipsize(
-                        episode.overview.as_deref().unwrap_or(""),
-                        210
-                    ))
-                    .size(theme::T_SMALL)
-                    .line_height(1.45)
-                    .color(theme::TEXT_2),
-                ]
-                .spacing(6)
-            )
-            .padding(iced::padding::left(28))
-            .max_width(760),
-        ]
-        .spacing(6)
-        .width(Fill),
+    column![
+        thumb,
         row![
+            text(format!(
+                "{}. {}",
+                episode.number,
+                ui::ellipsize(&episode.name, (width / 9.5) as usize)
+            ))
+            .size(theme::T_BODY)
+            .font(theme::SEMIBOLD)
+            .width(Fill),
             episode_download(app, &episode.id),
             ui::icon_button(
-                Icon::Play,
-                16.0,
-                theme::TEXT,
-                Some(play),
-                "Play episode",
-                theme::ghost_button,
-            ),
-            ui::icon_button(
                 Icon::CheckCircle,
-                18.0,
+                16.0,
                 watched_color,
                 Some(Msg::SetPlayed(episode.id.clone(), !episode.played)),
                 watched_tip,
                 theme::quiet,
             ),
         ]
-        .spacing(theme::S2)
         .align_y(Center),
+        text(ui::ellipsize(
+            episode.overview.as_deref().unwrap_or(""),
+            (width / 3.6) as usize
+        ))
+        .size(theme::T_SMALL)
+        .line_height(1.45)
+        .color(theme::TEXT_2),
+        marks,
     ]
-    .spacing(theme::S4)
-    .padding([theme::S3, 0.0])
-    .align_y(Center)
+    .spacing(6)
+    .width(width)
     .into()
 }
 
-/// Bewertung mit Stern-Icon, danach die übrigen Angaben.
-fn facts_line<'a>(rating: Option<f32>, facts: Vec<String>) -> Element<'a, Msg> {
-    let mut line = row![].spacing(theme::S3).align_y(Center);
-    if let Some(rating) = rating {
-        line = line.push(
-            row![
-                ui::icon(Icon::Star, 14.0, theme::WARN),
-                text(format!("{rating:.1}"))
-                    .size(theme::T_BODY)
-                    .font(theme::SEMIBOLD)
-                    .color(theme::TEXT)
-            ]
-            .spacing(5)
-            .align_y(Center),
-        );
-    }
-    for fact in facts {
-        line = line.push(
-            text(fact)
-                .size(theme::T_BODY)
-                .color(theme::alpha(theme::TEXT, 0.78)),
-        );
-    }
-    line.into()
+/// The episodes side by side, as many as fit.
+fn episode_grid<'a>(
+    app: &'a App,
+    item: &'a LibraryItem,
+    rows: Vec<&'a EpisodeRow>,
+) -> Element<'a, Msg> {
+    responsive(move |size| {
+        let gap = theme::S4;
+        let columns = (((size.width + gap) / (EPISODE_MIN + gap)).floor() as usize).max(1);
+        let width = ((size.width - gap * (columns - 1) as f32) / columns as f32).floor();
+        let lines = rows.chunks(columns).map(|chunk| {
+            row(chunk.iter().map(|e| episode_card(app, item, e, width)))
+                .spacing(gap)
+                .into()
+        });
+        column(lines).spacing(theme::S5).into()
+    })
+    .height(iced::Shrink)
+    .into()
 }
 
 fn seasons(detail: &Detail) -> Vec<u32> {
@@ -1408,18 +1407,11 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
         item.runtime_secs
             .filter(|_| item.kind == ItemKind::Movie)
             .map(|r| format!("{} min", r / 60)),
-        Some(
-            item.genres
-                .iter()
-                .take(3)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", "),
-        )
-        .filter(|g| !g.is_empty()),
+        item.community_rating.map(|r| format!("★ {r:.1}")),
     ]
     .into_iter()
     .flatten()
+    .chain(item.genres.iter().take(3).cloned())
     .collect();
     let next_episode = detail
         .episodes
@@ -1435,21 +1427,12 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
     } else {
         "Play again"
     };
+    let overview = item.overview.as_deref().unwrap_or("");
     let header = row![
-        ui::picture(&app.images, poster_key, 184, 276, want),
+        ui::picture(&app.images, poster_key, POSTER.0, POSTER.1, want),
         column![
-            text(ui::ellipsize(&item.name, 70))
-                .size(theme::T_PAGE)
-                .font(theme::DISPLAY)
-                .line_height(1.15),
-            facts_line(item.community_rating, facts),
-            container(
-                text(ui::ellipsize(item.overview.as_deref().unwrap_or(""), 420))
-                    .size(theme::T_BODY)
-                    .line_height(1.5)
-                    .color(theme::alpha(theme::TEXT, 0.82))
-            )
-            .max_width(720),
+            ui::title_art(&app.images, &item.id, &item.name, want),
+            ui::facts(facts),
             row![
                 ui::icon_label(
                     Icon::Play,
@@ -1475,12 +1458,19 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
             ]
             .spacing(theme::S3)
             .align_y(Center),
+            container(
+                text(ui::ellipsize(overview, 420))
+                    .size(theme::T_BODY)
+                    .line_height(1.55)
+                    .color(theme::alpha(theme::TEXT, 0.86))
+            )
+            .max_width(720),
             anilist_summary(app, item),
         ]
-        .spacing(theme::S3)
+        .spacing(theme::S4)
         .width(Fill),
     ]
-    .spacing(theme::S5)
+    .spacing(theme::S6)
     .align_y(Bottom);
     let layer = |style: fn(&iced::Theme) -> container::Style| {
         container(Space::new())
@@ -1493,6 +1483,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
         layer(theme::hero_side),
         layer(theme::hero_fade),
         column![
+            // Below the bar, which floats over the picture.
             container(ui::icon_button(
                 Icon::ArrowBack,
                 20.0,
@@ -1501,7 +1492,12 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                 "Back (Esc)",
                 theme::ghost_button,
             ))
-            .padding([theme::S4, theme::S5]),
+            .padding(iced::Padding {
+                top: topbar::height(app) + theme::S2,
+                right: ui::PAGE_PADDING,
+                bottom: 0.0,
+                left: ui::PAGE_PADDING,
+            }),
             container(header)
                 .height(Fill)
                 .align_y(Bottom)
@@ -1512,22 +1508,23 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
     .height(BACKDROP_HEIGHT);
     let mut body = column![hero].spacing(theme::S5);
     if item.kind == ItemKind::Series {
-        let episodes: Vec<Element<'_, Msg>> = detail
+        let episodes: Vec<&EpisodeRow> = detail
             .episodes
             .iter()
             .filter(|e| Some(e.episode.season_number) == detail.season)
-            .map(|e| episode_row(app, item, e))
             .collect();
         let list: Element<'_, Msg> = if detail.loading && detail.episodes.is_empty() {
             container(ui::muted("Loading episodes…"))
                 .padding([theme::S4, 0.0])
                 .into()
         } else {
-            ui::divided(episodes).into()
+            episode_grid(app, item, episodes)
         };
         body = body.push(
-            container(column![season_tabs(detail), ui::divider(), list])
-                .padding([0.0, ui::PAGE_PADDING]),
+            container(
+                column![column![season_tabs(detail), ui::divider()], list].spacing(theme::S4),
+            )
+            .padding([0.0, ui::PAGE_PADDING]),
         );
     }
     let page: Element<'_, Msg> = ui::remembered_scroll(

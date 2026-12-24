@@ -3,6 +3,7 @@
 pub mod anilist;
 pub mod download;
 pub mod jellyfin;
+pub mod kura;
 pub mod mapping;
 pub mod preview;
 pub mod segment;
@@ -10,6 +11,7 @@ pub mod segment;
 pub use anilist::*;
 pub use download::*;
 pub use jellyfin::*;
+pub use kura::*;
 pub use mapping::*;
 pub use preview::*;
 pub use segment::*;

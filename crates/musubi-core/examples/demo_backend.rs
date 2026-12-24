@@ -170,6 +170,10 @@ fn preview_sheet(seed: &str) -> Vec<u8> {
 fn image_response(request: &Request) -> ResponseTemplate {
     let path = request.url.path();
     let seed = path.split('/').nth(2).unwrap_or("x");
+    // Like most servers for some titles: no picture of the name.
+    if path.ends_with("Logo") {
+        return ResponseTemplate::new(404);
+    }
     let (width, height) = if path.ends_with("Primary") && !seed.contains("-e") {
         (240, 360)
     } else if path.ends_with("Square") {
@@ -467,6 +471,15 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         })
         .mount(&server).await;
     Mock::given(method("GET"))
+        .and(path("/UserImage"))
+        .respond_with(|_: &Request| {
+            ResponseTemplate::new(200)
+                .insert_header("Content-Type", "image/png")
+                .set_body_bytes(artwork("a demo user", 160, 160))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
         .and(path_regex("^/Items/[^/]+/Images/[A-Za-z]+$"))
         .respond_with(image_response)
         .mount(&server)
@@ -708,14 +721,182 @@ async fn github() -> MockServer {
                 "### Added\n\n- **Demo notes.** The text of the release on GitHub, in full. \
                  With *emphasis*, `code` and [links](https://example.org) as plain words.\n\n\
                  ### Fixed\n\n- **A second section.** Every entry has a title and a text."},
+            {"tag_name": "v0.7.0", "body":
+                "### Added\n\n- A change in a single sentence, without a title.\n\
+                 - Another one.\n\n### Changed\n\n- Something looks different now.\n\n\
+                 ### Removed\n\n- Something nobody used."},
         ])))
         .mount(&server)
         .await;
     server
 }
 
-/// Meldet das Profil unter den XDG-Pfaden an beiden Attrappen an.
-async fn login(jellyfin: &str, anilist: &str) {
+/// A Kura server with an admin's key. One download of its queue moves on with the clock.
+async fn kura() -> MockServer {
+    let server = MockServer::start().await;
+    let title = |(id, name, ..): (&str, &str, i32, u32, &str)| {
+        json!({
+            "site": "aniworld", "slug": id, "title": name, "downloaded": id == "s-mob",
+            "cover_url": format!("https://aniworld.to/cover/{id}.jpg"),
+            "aliases": [format!("{name} (Demo)")],
+        })
+    };
+    let titles: Vec<Value> = SHOWS.into_iter().map(title).collect();
+    let more: Vec<Value> = (0..12)
+        .map(|i| {
+            let (_, name, year, episodes, status) = SHOWS[i % SHOWS.len()];
+            let id = format!("s-more-{i}");
+            let mut value = title((&id, name, year, episodes, status));
+            value["title"] = json!(format!("{name} {}", i / SHOWS.len() + 2));
+            value
+        })
+        .collect();
+    let all: Vec<Value> = titles.iter().chain(&more).cloned().collect();
+    let releases: Vec<Value> = all
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let language = ["german_dub", "german_sub", "english_sub"][i % 3];
+            json!({
+                "site": "aniworld", "slug": title["slug"], "title": title["title"],
+                "season": i % 3, "number": i + 1, "released": format!("24.12.2026 {:02}:05", 23 - i),
+                "language": language,
+            })
+        })
+        .collect();
+    let days: Vec<Value> = (0..7u32)
+        .map(|day| {
+            let entries: Vec<Value> = all
+                .iter()
+                .skip(day as usize)
+                .step_by(2)
+                .enumerate()
+                .map(|(i, title)| {
+                    json!({
+                        "slug": title["slug"], "title": title["title"],
+                        "cover_url": title["cover_url"], "season": 1, "number": i + 3,
+                        "time": format!("{:02}:30", 8 + i), "online": day == 0 && i < 4,
+                        "language": if i % 2 == 0 { "german_sub" } else { "german_dub" },
+                    })
+                })
+                .collect();
+            json!({
+                "weekday": (day + 3) % 7 + 1, "date": format!("{}.12.2026", 24 + day),
+                "today": day == 0, "entries": entries,
+            })
+        })
+        .collect();
+    let account = json!({"id": 1, "name": "demo", "role": "admin"});
+    for (route, body) in [
+        (
+            "/api/v1/status",
+            json!({"user": account, "sites": ["aniworld", "serienstream"]}),
+        ),
+        ("/api/v1/catalog/aniworld", json!(all)),
+        ("/api/v1/new/aniworld", json!(more)),
+        ("/api/v1/popular/aniworld", json!(all)),
+        ("/api/v1/new-episodes/aniworld", json!(releases)),
+        ("/api/v1/catalog/serienstream", json!([])),
+        ("/api/v1/new/serienstream", json!([])),
+        ("/api/v1/popular/serienstream", json!([])),
+        ("/api/v1/new-episodes/serienstream", json!([])),
+        ("/api/v1/calendar/aniworld", json!(days)),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ok(body))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/v1/cover"))
+        .respond_with(|request: &Request| {
+            let seed = request.url.query().unwrap_or_default();
+            ResponseTemplate::new(200)
+                .insert_header("Content-Type", "image/png")
+                .set_body_bytes(artwork(seed, 240, 360))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/v1/series/aniworld/[^/]+$"))
+        .respond_with(move |request: &Request| {
+            let slug = request.url.path().rsplit('/').next().unwrap_or_default();
+            match all.iter().find(|title| title["slug"] == slug) {
+                Some(title) => ok(json!({
+                    "summary": title, "seasons": [1, 2, 3, 0], "imdb_id": null,
+                    "description": "A demo description that is long enough to fill a few lines, \
+                                    so the dialog and the search preview look like they do \
+                                    with a real title.",
+                })),
+                None => ResponseTemplate::new(404).set_body_json(json!({"error": "unknown title"})),
+            }
+        })
+        .mount(&server)
+        .await;
+    let request = |id: i64, slug: &str, title: &str, user: &str, state: &str, picked: Value| {
+        json!({
+            "id": id, "user_id": 2, "user_name": user, "site": "aniworld", "slug": slug,
+            "series_title": title, "picked": picked, "language": "german_sub", "state": state,
+            "created_at": unix_now() - id * 86_400,
+        })
+    };
+    let whole = json!({"all": true, "seasons": [], "episodes": []});
+    let seasons = json!({"all": false, "seasons": [1, 2], "episodes": []});
+    let requests = json!([
+        request(1, "s-apoth", SHOWS[2].1, "guest", "open", seasons),
+        request(2, "s-hxh", SHOWS[3].1, "demo", "open", whole.clone()),
+        request(
+            3,
+            "s-bocchi",
+            SHOWS[4].1,
+            "guest",
+            "accepted",
+            whole.clone()
+        ),
+        request(4, "s-unknown", SHOWS[5].1, "guest", "rejected", whole),
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/requests"))
+        .respond_with(ok(requests))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/queue/view"))
+        .respond_with(move |_: &Request| {
+            let job = |index: usize, number: u32, state: &str, progress: f64| {
+                let failed = (state == "failed").then_some("No provider has this episode");
+                json!({
+                    "id": index * 100 + number as usize, "series_title": SHOWS[index].1,
+                    "episode": {"site": "aniworld", "slug": SHOWS[index].0, "season": 1,
+                                "number": number},
+                    "state": state, "progress": progress, "error": failed,
+                })
+            };
+            ok(json!({"paused": false, "jobs": [
+                job(4, 1, "done", 1.0), job(4, 2, "done", 1.0),
+                job(4, 3, "running", (unix_now() % 60) as f64 / 60.0), job(4, 4, "queued", 0.0),
+                job(0, 1, "queued", 0.0), job(0, 2, "queued", 0.0),
+                job(1, 1, "done", 1.0), job(5, 1, "failed", 0.0),
+            ]}))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/queue"))
+        .respond_with(ok(json!({"queued": 12})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("^/api/v1/requests/[0-9]+/"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Logs the profile under the XDG paths in to all mock servers.
+async fn login(jellyfin: &str, anilist: &str, kura: &str) {
     use musubi_core::{Core, CoreOptions, Paths};
     let paths = Paths::resolve().expect("XDG paths resolve");
     let options = CoreOptions {
@@ -729,6 +910,9 @@ async fn login(jellyfin: &str, anilist: &str) {
     core.login_anilist_pin("demo-token")
         .await
         .expect("AniList login");
+    core.connect_kura(kura, &"demo-key".to_owned().into())
+        .await
+        .expect("Kura connects");
     core.update_config(|c| c.ui.setup_completed = true)
         .expect("config saves");
     println!("LOGGED_IN=1");
@@ -747,8 +931,10 @@ async fn main() {
     args.retain(|a| !["--login", "--update", "--large"].contains(&a.as_str()));
     let video = args.first().map(PathBuf::from);
     let (jf, al) = (jellyfin(video, copies).await, anilist().await);
+    let ku = kura().await;
     println!("JELLYFIN={}", jf.uri());
     println!("ANILIST={}", al.uri());
+    println!("KURA={}", ku.uri());
     // Only with --update, so the app otherwise shows itself as up to date.
     let _github = if with_update {
         let github = github().await;
@@ -758,7 +944,7 @@ async fn main() {
         None
     };
     if with_login {
-        login(&jf.uri(), &al.uri()).await;
+        login(&jf.uri(), &al.uri(), &ku.uri()).await;
     }
     std::future::pending::<()>().await;
 }

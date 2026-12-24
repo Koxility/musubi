@@ -24,7 +24,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 For a quick binary-only install into `~/.cargo/bin`, `cargo install --locked --path crates/musubi` works too. The launcher entry then has to be added by hand from `packaging/musubi.desktop` and `packaging/musubi.svg`, and starts `musubi` from your `PATH`.
 
-The bottom of the sidebar and of the Settings page show the version and git commit of the running build, e.g. `v0.1.0 · 218b921`. `crates/musubi-gui/build.rs` embeds the commit. If the commit doesn't match your checkout, your launcher starts an older binary.
+The account menu and the bottom of the Settings page show the version and git commit of the running build, e.g. `v0.1.0 · 218b921`. `crates/musubi-gui/build.rs` embeds the commit. If the commit doesn't match your checkout, your launcher starts an older binary.
 
 ## Checks
 
@@ -44,7 +44,7 @@ The end-to-end tests in `crates/musubi-core/tests/e2e.rs` run against mock serve
 
 ## Running without real servers
 
-The demo backend starts mock Jellyfin and AniList servers and prints their URLs. Jellyfin accepts any user name and password. An optional video file gets streamed for every episode:
+The demo backend starts mock Jellyfin, AniList and Kura servers and prints their URLs. Jellyfin accepts any user name and password. An optional video file gets streamed for every episode:
 
 ```bash
 cargo run -p musubi-core --example demo_backend -- path/to/video.mkv
@@ -52,9 +52,9 @@ cargo run -p musubi-core --example demo_backend -- path/to/video.mkv
 
 Debug builds send AniList requests to `MUSUBI_DEV_ANILIST_ENDPOINT` when it is set; point it at the printed AniList URL. Release builds ignore the variable.
 
-With `--update` the demo also stands in for GitHub and announces a release far ahead of any real one. It prints an `UPDATE` URL; point `MUSUBI_DEV_UPDATE_ENDPOINT` at it (debug builds only) to see the update pill in the sidebar and the active button in Settings. Without the variable the app asks GitHub and shows itself as up to date.
+With `--update` the demo also stands in for GitHub and announces a release far ahead of any real one. It prints an `UPDATE` URL; point `MUSUBI_DEV_UPDATE_ENDPOINT` at it (debug builds only) to see the update pill in the bar at the top and the active button in Settings. Without the variable the app asks GitHub and shows itself as up to date.
 
-The demo serves generated artwork, anime and manga lists and profile statistics, so every page has content. With `--login` it also logs the profile under the usual XDG paths in to both mock servers. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` at a scratch directory for both the demo and the app to try the GUI without touching your real profile:
+The demo serves generated artwork, anime and manga lists and profile statistics, so every page has content. With `--login` it also logs the profile under the usual XDG paths in to all of them. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` at a scratch directory for both the demo and the app to try the GUI without touching your real profile:
 
 ```bash
 cargo run -p musubi-core --example demo_backend -- --login

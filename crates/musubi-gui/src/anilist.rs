@@ -3,7 +3,7 @@
 use std::fmt;
 
 use iced::widget::{
-    Space, button, center, column, container, pick_list, row, stack, text, text_input,
+    Space, button, center, column, container, pick_list, responsive, row, stack, text, text_input,
 };
 use iced::{Bottom, Center, Element, Fill, Task};
 use musubi_core::domain::{
@@ -668,8 +668,12 @@ fn plus_one<'a>(entry: &ListEntry) -> Element<'a, Msg> {
 /// Card in the style of the AniList home page. A click opens the title in Jellyfin; the
 /// dots in the top-left corner of the cover edit the entry and the "+1" sits top-right. An
 /// airing title shows the countdown right of its episode count.
-fn entry_card<'a>(app: &'a App, entry: &ListEntry, size: ViewSize) -> Element<'a, Msg> {
-    let cover_size = cover_size(size);
+fn entry_card<'a>(
+    app: &'a App,
+    entry: &ListEntry,
+    size: ViewSize,
+    cover_size: (f32, f32),
+) -> Element<'a, Msg> {
     let image = ui::with_progress(
         cover(app, &entry.media, cover_size.0, cover_size.1),
         fraction(entry),
@@ -737,9 +741,6 @@ fn entry_card<'a>(app: &'a App, entry: &ListEntry, size: ViewSize) -> Element<'a
     )]
     .spacing(theme::S2)
     .align_y(iced::Top);
-    if behind > 0 {
-        marks = marks.push(ui::badge_row(format!("{behind} behind"), theme::WARN));
-    }
     marks = marks.push(ui::spacer());
     if shows_plus_one(entry) {
         marks = marks.push(plus_one(entry));
@@ -749,20 +750,34 @@ fn entry_card<'a>(app: &'a App, entry: &ListEntry, size: ViewSize) -> Element<'a
         base,
         container(marks).padding(CARD_PADDING + 6.0).width(side)
     ]
+    // At the bottom of the cover, clear of the buttons at its top.
+    .push((behind > 0).then(|| {
+        container(ui::badge_row(format!("{behind} behind"), theme::WARN))
+            .height(cover_size.1 + CARD_PADDING)
+            .padding(CARD_PADDING + 8.0)
+            .align_y(Bottom)
+    }))
     .into()
 }
 
-/// Wrapping grid of cards. They have their own inset, so the grid moves left by it to line
-/// the covers up with the heading.
-fn card_grid<'a>(app: &'a App, entries: &[&'a ListEntry], size: ViewSize) -> Element<'a, Msg> {
-    container(
-        row(entries.iter().map(|e| entry_card(app, e, size)))
-            .spacing(theme::S2)
-            .wrap()
-            .vertical_spacing(theme::S3),
-    )
-    .padding(iced::padding::left(-CARD_PADDING))
-    .into()
+/// Grid of cards that share the whole width. They have their own inset, so the grid hangs
+/// out by it to line the covers up with the heading.
+fn card_grid<'a>(app: &'a App, entries: Vec<&'a ListEntry>, size: ViewSize) -> Element<'a, Msg> {
+    let grid = responsive(move |space| {
+        let min = cover_size(size);
+        let (columns, width) = ui::fit(space.width, min.0, CARD_PADDING, theme::S2);
+        let cover = (width, (width * min.1 / min.0).floor());
+        let lines = entries.chunks(columns).map(|line| {
+            row(line.iter().map(|e| entry_card(app, e, size, cover)))
+                .spacing(theme::S2)
+                .into()
+        });
+        column(lines).spacing(theme::S3).into()
+    })
+    .height(iced::Shrink);
+    container(grid)
+        .padding(iced::padding::horizontal(-CARD_PADDING))
+        .into()
 }
 
 fn card_section<'a>(
@@ -773,9 +788,10 @@ fn card_section<'a>(
     if entries.is_empty() {
         return None;
     }
+    let count = entries.len();
     Some(ui::section(
-        ui::heading_count(title, entries.len()),
-        card_grid(app, &entries, app.anilist.view.size),
+        ui::heading_count(title, count),
+        card_grid(app, entries, app.anilist.view.size),
     ))
 }
 
@@ -838,6 +854,14 @@ fn overview_sections(app: &App) -> Element<'_, Msg> {
     content.into()
 }
 
+/// Padding of what scrolls, so the bar sits at the edge of the window.
+const BODY: iced::Padding = iced::Padding {
+    top: 0.0,
+    right: ui::PAGE_PADDING,
+    bottom: theme::S6,
+    left: ui::PAGE_PADDING,
+};
+
 fn overview(app: &App) -> Element<'_, Msg> {
     let state = &app.anilist;
     if state.anime.is_empty() && state.manga.is_empty() {
@@ -855,7 +879,7 @@ fn overview(app: &App) -> Element<'_, Msg> {
         ui::PAGE_SCROLL,
         column![overview_numbers(app), overview_sections(app)]
             .spacing(theme::S5)
-            .padding(iced::padding::bottom(theme::S6)),
+            .padding(BODY),
         Msg::Scrolled,
     )
 }
@@ -876,7 +900,8 @@ fn list_head<'a>(kind: MediaKind, size: ViewSize) -> Element<'a, Msg> {
         } else {
             "Chapters"
         })
-        .width(PROGRESS_WIDTH + theme::S3 + PLUS_WIDTH),
+        // The button of a row ends with its own inset.
+        .width(PROGRESS_WIDTH + theme::S2 + theme::S3 + PLUS_WIDTH),
         cell("Format").width(FORMAT_WIDTH),
     ]
     .spacing(theme::S3)
@@ -991,54 +1016,55 @@ fn list_row<'a>(
     .into()
 }
 
-/// Seitenleiste der Listen: Suche und Status mit Anzahl.
+/// The statuses with their counts as chips, and the search within the list.
 fn status_filter<'a>(state: &'a State, kind: MediaKind) -> Element<'a, Msg> {
     let entries = state.list(kind);
     let item = |label: &'a str, value: Option<ListStatus>, count: usize| -> Element<'a, Msg> {
         let active = state.status == value;
-        let dot = value.map_or(theme::TEXT_3, theme::status_color);
+        let color = value.map_or(theme::TEXT, theme::status_color);
         button(
             row![
                 container(Space::new())
-                    .width(8)
-                    .height(8)
-                    .style(theme::solid(dot, 4.0)),
-                text(label)
-                    .size(theme::T_SMALL)
-                    .font(if active {
-                        theme::SEMIBOLD
-                    } else {
-                        theme::MEDIUM
-                    })
-                    .width(Fill),
+                    .width(7)
+                    .height(7)
+                    .style(theme::solid(color, theme::PILL)),
+                text(label).size(theme::T_SMALL).font(theme::MEDIUM),
                 text(count.to_string())
                     .size(theme::T_LABEL)
                     .color(theme::TEXT_3),
             ]
-            .spacing(theme::S2)
+            .spacing(6)
             .align_y(Center),
         )
-        .width(Fill)
-        .padding([7.0, theme::S3])
-        .style(theme::nav_button(active))
+        .padding([6.0, theme::S3])
+        .style(theme::chip(active, color))
         .on_press(Msg::StatusFilter(value))
         .into()
     };
     let mut items = vec![item("All", None, entries.len())];
-    items.extend(ListStatus::ALL.iter().map(|status| {
+    items.extend(ListStatus::ALL.iter().filter_map(|status| {
         let count = entries.iter().filter(|e| e.status == *status).count();
-        item(status.label(kind), Some(*status), count)
+        // An empty status is no choice, unless it is the one on screen.
+        (count > 0 || state.status == Some(*status))
+            .then(|| item(status.label(kind), Some(*status), count))
     }));
-    column![
+    row![
+        container(
+            row(items)
+                .spacing(theme::S2)
+                .wrap()
+                .vertical_spacing(theme::S2)
+        )
+        .width(Fill),
         text_input("Filter this list", &state.search)
             .on_input(Msg::Search)
             .size(theme::T_SMALL)
-            .padding([8, 10])
+            .padding([8, 12])
+            .width(240)
             .style(theme::input),
-        column(items).spacing(2),
     ]
-    .spacing(theme::S3)
-    .width(200)
+    .spacing(theme::S4)
+    .align_y(Center)
     .into()
 }
 
@@ -1061,12 +1087,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
                     .all()
                     .any(|t| t.to_lowercase().contains(&needle)))
     };
-    let mut body = column![].spacing(theme::S5).padding(iced::Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: theme::S6,
-        left: 0.0,
-    });
+    let mut body = column![].spacing(theme::S5).padding(BODY);
     let mut any = false;
     for status in ListStatus::ALL {
         let entries: Vec<&ListEntry> = state
@@ -1090,7 +1111,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
         .spacing(theme::S2)
         .align_y(Center);
         let content: Element<'_, Msg> = match view.mode {
-            ViewMode::Grid => card_grid(app, &entries, view.size),
+            ViewMode::Grid => card_grid(app, entries, view.size),
             ViewMode::List => {
                 let rows: Vec<Element<'_, Msg>> = entries
                     .iter()
@@ -1125,59 +1146,44 @@ fn list_view(app: &App) -> Element<'_, Msg> {
             "Clear the filter or pick another status.",
         )
     };
-    row![status_filter(state, kind), list]
-        .spacing(theme::S5)
-        .into()
+    column![
+        container(status_filter(state, kind)).padding([0.0, ui::PAGE_PADDING]),
+        list
+    ]
+    .spacing(theme::S5)
+    .into()
 }
 
 fn header(state: &State) -> Element<'_, Msg> {
     let tab = |label: &str, value: Tab| (label.to_owned(), state.tab == value, Msg::Tab(value));
-    column![
-        row![
-            ui::page_title("AniList"),
-            ui::spacer(),
+    ui::page_bar(
+        ui::tabs(
+            [
+                tab("Overview", Tab::Overview),
+                tab("Anime list", Tab::Anime),
+                tab("Manga list", Tab::Manga),
+            ],
+            theme::TRACK,
+        ),
+        vec![
+            // The overview is always cards, so it only offers the sizes.
+            ui::view_controls(state.view, state.tab != Tab::Overview, Msg::View),
             ui::tool(
                 Icon::List,
                 "Custom lists",
                 Some(Msg::OpenLists),
                 theme::secondary,
-                theme::TEXT
+                theme::TEXT,
             ),
             ui::tool(
                 Icon::Plus,
                 "Add title",
                 Some(Msg::OpenAdd),
                 theme::primary,
-                theme::BG
+                theme::BG,
             ),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center),
-        column![
-            row![
-                ui::tabs(
-                    [
-                        tab("Overview", Tab::Overview),
-                        tab("Anime list", Tab::Anime),
-                        tab("Manga list", Tab::Manga),
-                    ],
-                    theme::TRACK,
-                ),
-                ui::spacer(),
-                // The overview is always cards, so it only offers the sizes.
-                container(ui::view_controls(
-                    state.view,
-                    state.tab != Tab::Overview,
-                    Msg::View
-                ))
-                .padding(iced::padding::bottom(6)),
-            ]
-            .align_y(Bottom),
-            ui::divider()
         ],
-    ]
-    .spacing(theme::S4)
-    .into()
+    )
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -1192,15 +1198,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
             Tab::Overview => overview(app),
             _ => list_view(app),
         };
-        column![header(&app.anilist), body]
-            .spacing(theme::S5)
-            .padding(iced::Padding {
-                top: theme::S5,
+        column![
+            container(header(&app.anilist)).padding(iced::Padding {
+                top: theme::S2,
                 right: ui::PAGE_PADDING,
                 bottom: 0.0,
                 left: ui::PAGE_PADDING,
-            })
-            .into()
+            }),
+            body
+        ]
+        .spacing(theme::S4)
+        .into()
     };
     page.map(Message::AniList)
 }

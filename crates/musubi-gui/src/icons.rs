@@ -55,9 +55,13 @@ pub enum Icon {
     Grid,
     More,
     Menu,
+    /// What was asked for.
+    Inbox,
+    /// A storehouse: Kura.
+    Storehouse,
 }
 
-const ALL: [Icon; 45] = [
+const ALL: [Icon; 47] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipPrevious,
@@ -103,6 +107,8 @@ const ALL: [Icon; 45] = [
     Icon::Grid,
     Icon::More,
     Icon::Menu,
+    Icon::Inbox,
+    Icon::Storehouse,
 ];
 
 /// Heart for Jellyfin favorites, drawn as an outline or filled.
@@ -250,6 +256,12 @@ impl Icon {
             ),
             Self::More => format!(
                 r#"<circle {FILL} cx="5.5" cy="12" r="1.7"/><circle {FILL} cx="12" cy="12" r="1.7"/><circle {FILL} cx="18.5" cy="12" r="1.7"/>"#
+            ),
+            Self::Storehouse => stroke(
+                "M3 9.5L12 4l9 5.5M4.5 9.5h15M6 9.5v10M18 9.5v10M4.5 19.5h15M9.5 19.5V13h5v6.5M12 13v6.5",
+            ),
+            Self::Inbox => stroke(
+                "M4 13.5h4.5l1.3 2.5h4.4l1.3-2.5H20M4 13.5L6.6 6a1.5 1.5 0 0 1 1.4-1h8a1.5 1.5 0 0 1 1.4 1L20 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z",
             ),
             Self::Menu => stroke("M4.5 7h15M4.5 12h15M4.5 17h15"),
             Self::Question => format!(

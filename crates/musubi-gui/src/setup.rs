@@ -1,27 +1,92 @@
-//! Guided setup: Jellyfin, AniList and sync in three steps.
+//! Guided setup, over the whole window: one step for each service, then a summary.
 
-use iced::widget::{Column, column, container, row, text};
-use iced::{Center, Element, Task};
+use iced::widget::{Space, column, container, opaque, row, scrollable, stack, text};
+use iced::{Center, Color, Element, Fill, FillPortion, Shrink, Task};
+use musubi_core::domain::KuraAccount;
 use musubi_core::{AuthStatus, Config, Core};
 use secrecy::SecretString;
 
 use crate::anilist_login::{self, Outcome};
-use crate::app::{App, Message};
-use crate::{quick_connect, theme, ui};
+use crate::app::{App, Message, Page};
+use crate::icons::Icon;
+use crate::{logo, quick_connect, settings, theme, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Jellyfin,
     AniList,
+    Kura,
     Sync,
 }
 
 impl Step {
-    fn number(self) -> u8 {
+    const ALL: [Self; 4] = [Self::Jellyfin, Self::AniList, Self::Kura, Self::Sync];
+
+    fn name(self) -> &'static str {
         match self {
-            Self::Jellyfin => 1,
-            Self::AniList => 2,
-            Self::Sync => 3,
+            Self::Jellyfin => "Jellyfin",
+            Self::AniList => "AniList",
+            Self::Kura => "Kura",
+            Self::Sync => "Finish",
+        }
+    }
+
+    fn cord(self) -> Color {
+        match self {
+            Self::Jellyfin => theme::WATCH,
+            Self::AniList => theme::TRACK,
+            Self::Kura => theme::KURA,
+            Self::Sync => theme::OK,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Jellyfin => Self::AniList,
+            Self::AniList => Self::Kura,
+            Self::Kura | Self::Sync => Self::Sync,
+        }
+    }
+
+    fn previous(self) -> Self {
+        match self {
+            Self::Jellyfin | Self::AniList => Self::Jellyfin,
+            Self::Kura => Self::AniList,
+            Self::Sync => Self::Kura,
+        }
+    }
+
+    /// The headline and what the step is good for.
+    fn pitch(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Jellyfin => (
+                "Watch from your Jellyfin server",
+                "Musubi plays the anime in your library, and picks up where you stopped on \
+                 any other device.",
+            ),
+            Self::AniList => (
+                "Track it all on AniList",
+                "Every episode you finish is counted on your list. Your anime and manga lists \
+                 can be edited here as well.",
+            ),
+            Self::Kura => (
+                "Ask for new titles with Kura",
+                "Optional. With your own Kura server you can search for titles, see when new \
+                 episodes come out, and request them.",
+            ),
+            Self::Sync => (
+                "Ready to watch",
+                "Everything here can be changed later in Settings.",
+            ),
+        }
+    }
+
+    fn connected(self, auth: &AuthStatus) -> bool {
+        match self {
+            Self::Jellyfin => auth.jellyfin_user.is_some(),
+            Self::AniList => auth.anilist_logged_in,
+            Self::Kura => auth.kura.is_some(),
+            Self::Sync => true,
         }
     }
 }
@@ -34,6 +99,12 @@ pub struct State {
     api_key: String,
     quick: quick_connect::State,
     anilist: anilist_login::State,
+    kura_url: String,
+    kura_key: String,
+    /// Shows the API key instead of the password.
+    by_key: bool,
+    /// Shows the login of a service that is connected already.
+    again: bool,
     auto_sync: bool,
     message: Option<(String, bool)>,
 }
@@ -88,9 +159,19 @@ impl State {
             api_key: String::new(),
             quick: quick_connect::State::default(),
             anilist: anilist_login::State::new(config),
+            kura_url: config.kura.url.clone().unwrap_or_default(),
+            kura_key: String::new(),
+            by_key: false,
+            again: false,
             auto_sync: config.sync.auto_sync,
             message: None,
         }
+    }
+
+    fn go(&mut self, step: Step) {
+        self.step = step;
+        self.again = false;
+        self.message = None;
     }
 
     fn info(&mut self, text: &str) {
@@ -108,6 +189,8 @@ pub enum Edit {
     User(String),
     Password(String),
     ApiKey(String),
+    KuraUrl(String),
+    KuraKey(String),
     AutoSync(bool),
 }
 
@@ -118,6 +201,12 @@ pub enum Msg {
     Quick(quick_connect::Msg),
     AniList(anilist_login::Msg),
     LoggedIn(Result<String, String>),
+    ConnectKura,
+    KuraConnected(Result<KuraAccount, String>),
+    /// Switches between password and API key.
+    ByKey(bool),
+    /// Shows the login although the service is connected.
+    Again,
     Back,
     Next,
     Close,
@@ -155,21 +244,34 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Close => return finish(app, None),
         Msg::Next if app.setup.as_ref().is_some_and(|s| s.step == Step::Sync) => {
             let auto_sync = app.setup.as_ref().map(|s| s.auto_sync);
-            return finish(app, auto_sync);
+            let task = finish(app, auto_sync);
+            // The button promises something to watch.
+            return if app.setup.is_none() && app.auth.jellyfin_user.is_some() {
+                Task::batch([task, Task::done(Message::Navigate(Page::Home))])
+            } else {
+                task
+            };
         }
         Msg::LoggedIn(Ok(name)) => {
             app.toast(format!("Done: {name}"), true);
             app.auth = core.auth_status();
             let auth = app.auth.clone();
             if let Some(state) = &mut app.setup {
-                state.message = None;
-                match state.step {
-                    Step::Jellyfin if auth.jellyfin_user.is_some() => state.step = Step::AniList,
-                    Step::AniList if auth.anilist_logged_in => state.step = Step::Sync,
-                    _ => {}
+                let step = state.step;
+                if matches!(step, Step::Jellyfin | Step::AniList) && step.connected(&auth) {
+                    state.go(step.next());
                 }
             }
             return app.after_auth_change();
+        }
+        Msg::KuraConnected(Ok(account)) => {
+            settings::kura_changed(app);
+            app.toast(format!("Connected to Kura as {}", account.name), true);
+            if let Some(state) = app.setup.as_mut().filter(|s| s.step == Step::Kura) {
+                state.kura_key.clear();
+                state.go(Step::Sync);
+            }
+            return Task::none();
         }
         _ => {}
     }
@@ -182,6 +284,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             Edit::User(v) => state.user = v,
             Edit::Password(v) => state.password = v,
             Edit::ApiKey(v) => state.api_key = v,
+            Edit::KuraUrl(v) => state.kura_url = v,
+            Edit::KuraKey(v) => state.kura_key = v,
             Edit::AutoSync(v) => state.auto_sync = v,
         },
         Msg::LoginJellyfin => {
@@ -232,217 +336,318 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 }
             };
         }
-        Msg::LoggedIn(Err(error)) => state.error(error),
-        Msg::Back => {
-            state.message = None;
-            state.step = match state.step {
-                Step::Sync => Step::AniList,
-                _ => Step::Jellyfin,
-            };
+        Msg::ConnectKura => {
+            if state.kura_url.trim().is_empty() || state.kura_key.trim().is_empty() {
+                state.error("Kura's address and an API key are required.");
+                return Task::none();
+            }
+            state.info("Checking the key…");
+            let (url, key) = (state.kura_url.clone(), state.kura_key.clone().into());
+            return ui::perform(
+                async move { core.connect_kura(&url, &key).await },
+                |result| Message::Setup(Msg::KuraConnected(result)),
+            );
         }
-        Msg::Next => {
-            state.message = None;
-            state.step = match state.step {
-                Step::Jellyfin => Step::AniList,
-                _ => Step::Sync,
-            };
+        Msg::LoggedIn(Err(error)) | Msg::KuraConnected(Err(error)) => state.error(error),
+        Msg::ByKey(by_key) => {
+            state.by_key = by_key;
+            // Only what is on screen counts for the login.
+            state.password.clear();
+            state.api_key.clear();
         }
-        Msg::Close | Msg::LoggedIn(Ok(_)) => {}
+        Msg::Again => state.again = true,
+        Msg::Back => state.go(state.step.previous()),
+        Msg::Next => state.go(state.step.next()),
+        Msg::Close | Msg::LoggedIn(Ok(_)) | Msg::KuraConnected(Ok(_)) => {}
     }
     Task::none()
 }
 
-/// Verbindungsstand eines Dienstes in seiner Kordelfarbe.
-fn status<'a>(connected: bool, detail: String, cord: iced::Color) -> Element<'a, Msg> {
-    row![
-        ui::tag(
-            if connected {
-                "Connected"
-            } else {
-                "Not connected"
-            },
-            if connected { cord } else { theme::TEXT_2 }
-        ),
-        ui::muted(detail),
-    ]
-    .spacing(theme::S2)
-    .align_y(Center)
-    .into()
-}
-
-fn jellyfin_step<'a>(state: &'a State, auth: &AuthStatus) -> Column<'a, Msg> {
+fn jellyfin_form(state: &State) -> Element<'_, Msg> {
     let edit = |wrap: fn(String) -> Edit| move |v: String| Msg::Edit(wrap(v));
+    let (secret, other) = if state.by_key {
+        (
+            ui::secret_field(
+                "API key",
+                &state.api_key,
+                edit(Edit::ApiKey),
+                Some(Msg::LoginJellyfin),
+            ),
+            ui::quiet("Use the password instead", Msg::ByKey(false)),
+        )
+    } else {
+        (
+            ui::secret_field(
+                "Password (never stored)",
+                &state.password,
+                edit(Edit::Password),
+                Some(Msg::LoginJellyfin),
+            ),
+            ui::quiet("Use an API key instead", Msg::ByKey(true)),
+        )
+    };
     column![
-        ui::muted("Enter the server address with its port, for example 192.168.1.10:8096."),
-        status(
-            auth.jellyfin_user.is_some(),
-            jellyfin_status(auth),
-            theme::WATCH
+        ui::field(
+            "Server address, e.g. http://192.168.1.10:8096",
+            &state.url,
+            edit(Edit::Url)
         ),
-        ui::field("Server URL", &state.url, edit(Edit::Url)),
         ui::field("Username", &state.user, edit(Edit::User)),
-        ui::secret_field(
-            "Password (never stored)",
-            &state.password,
-            edit(Edit::Password),
-            Some(Msg::LoginJellyfin)
-        ),
-        ui::secret_field(
-            "Or an API key instead of the password",
-            &state.api_key,
-            edit(Edit::ApiKey),
-            None
-        ),
-        row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin)],
+        secret,
+        row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin), other]
+            .spacing(theme::S2)
+            .align_y(Center),
+        ui::divider(),
+        ui::muted("Or approve a code in a Jellyfin app you are logged in to:"),
         quick_connect::view(&state.quick).map(Msg::Quick),
     ]
     .spacing(theme::S3)
+    .into()
 }
 
-fn anilist_step<'a>(state: &'a State, auth: &AuthStatus) -> Column<'a, Msg> {
+fn kura_form(state: &State) -> Element<'_, Msg> {
     column![
-        status(auth.anilist_logged_in, anilist_status(auth), theme::TRACK),
-        anilist_login::view(&state.anilist, auth.anilist_logged_in).map(Msg::AniList),
+        ui::field("Kura address", &state.kura_url, |v| Msg::Edit(
+            Edit::KuraUrl(v)
+        )),
+        ui::secret_field(
+            "API key",
+            &state.kura_key,
+            |v| Msg::Edit(Edit::KuraKey(v)),
+            Some(Msg::ConnectKura)
+        ),
+        ui::muted("Create the key in Kura under Settings → User → API keys."),
+        row![ui::primary("Connect to Kura", Msg::ConnectKura)],
     ]
     .spacing(theme::S3)
+    .into()
 }
 
-fn sync_step<'a>(state: &'a State, auth: &AuthStatus) -> Column<'a, Msg> {
-    let line = |name: &'a str, connected: bool, detail: String, cord| {
-        row![
-            text(name)
-                .size(theme::T_SMALL)
-                .font(theme::MEDIUM)
-                .width(70),
-            status(connected, detail, cord)
-        ]
-        .align_y(Center)
-    };
+/// A service that is connected: who as, and a way to log in differently.
+fn connected<'a>(step: Step, detail: String) -> Element<'a, Msg> {
     column![
-        line(
-            "Jellyfin",
-            auth.jellyfin_user.is_some(),
-            jellyfin_status(auth),
-            theme::WATCH
-        ),
-        line(
-            "AniList",
-            auth.anilist_logged_in,
-            anilist_status(auth),
-            theme::TRACK
-        ),
+        row![
+            ui::icon(Icon::CheckCircle, 26.0, step.cord()),
+            column![
+                text(format!("{} is connected", step.name()))
+                    .size(theme::T_CARD)
+                    .font(theme::SEMIBOLD),
+                ui::muted(detail),
+            ]
+            .spacing(3),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center),
+        row![ui::secondary("Log in differently", Msg::Again)],
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+fn detail(step: Step, auth: &AuthStatus) -> String {
+    match step {
+        Step::Jellyfin => jellyfin_status(auth),
+        Step::AniList => anilist_status(auth),
+        _ => auth
+            .kura
+            .as_ref()
+            .map_or_else(|| "Not connected".to_owned(), |kura| kura.name.clone()),
+    }
+}
+
+fn summary<'a>(state: &'a State, auth: &AuthStatus) -> Element<'a, Msg> {
+    let services = [Step::Jellyfin, Step::AniList, Step::Kura].map(|step| {
+        let (glyph, color, words) = if step.connected(auth) {
+            (Icon::CheckCircle, step.cord(), theme::TEXT)
+        } else {
+            (Icon::Close, theme::TEXT_3, theme::TEXT_3)
+        };
+        row![
+            ui::icon(glyph, 18.0, color),
+            text(step.name())
+                .size(theme::T_BODY)
+                .font(theme::MEDIUM)
+                .color(words)
+                .width(80),
+            ui::muted(detail(step, auth)),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center)
+        .into()
+    });
+    column![
+        column(services).spacing(theme::S3),
         ui::divider(),
-        ui::toggle(
+        ui::setting(
             "Update AniList automatically while watching",
+            Some("When off, AniList only changes when you apply a sync."),
             state.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
         ),
-        ui::muted(
-            "When off, AniList only changes when you apply a sync. You can preview and apply changes on the Sync page at any time."
-        ),
     ]
-    .spacing(theme::S3)
+    .spacing(theme::S4)
+    .into()
 }
 
-/// Die drei Schritte der Einrichtung als Leiste: erledigt, aktuell, offen.
-fn steps<'a>(current: u8) -> Element<'a, Msg> {
-    let names = ["Jellyfin", "AniList", "Sync"];
-    let mut bar = row![].spacing(theme::S2).align_y(Center);
-    for (index, name) in names.into_iter().enumerate() {
-        let number = index as u8 + 1;
-        let (fill, ink) = match number.cmp(&current) {
-            std::cmp::Ordering::Less => (theme::alpha(theme::TRACK, 0.25), theme::TRACK),
-            std::cmp::Ordering::Equal => (theme::TRACK, theme::BG),
-            std::cmp::Ordering::Greater => (theme::HOVER, theme::TEXT_2),
+/// The steps in a pill like the one of the navigation: done, current, and still to come.
+fn steps<'a>(current: Step, auth: &AuthStatus) -> Element<'a, Msg> {
+    let steps = Step::ALL.iter().enumerate().map(|(index, &step)| {
+        let active = step == current;
+        let done = step != Step::Sync && step.connected(auth);
+        let words = if active { theme::TEXT } else { theme::TEXT_2 };
+        let mark: Element<'a, Msg> = if done {
+            ui::icon(Icon::Check, 14.0, step.cord())
+        } else {
+            text((index + 1).to_string())
+                .size(theme::T_LABEL)
+                .font(theme::SEMIBOLD)
+                .color(if active { step.cord() } else { theme::TEXT_3 })
+                .into()
         };
-        if index > 0 {
-            bar = bar.push(
-                container(iced::widget::Space::new())
-                    .width(28)
-                    .height(1)
-                    .style(theme::line),
-            );
-        }
-        bar = bar.push(
+        let fill = theme::alpha(theme::TEXT, if active { 0.13 } else { 0.0 });
+        container(
             row![
-                container(
-                    iced::widget::center(
-                        text(number.to_string())
-                            .size(theme::T_LABEL)
-                            .font(theme::SEMIBOLD)
-                            .color(ink)
-                    )
-                    .width(22)
-                    .height(22)
-                )
-                .style(theme::solid(fill, theme::PILL)),
-                text(name)
-                    .size(theme::T_SMALL)
-                    .font(if number == current {
-                        theme::SEMIBOLD
-                    } else {
-                        theme::MEDIUM
-                    })
-                    .color(if number == current {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_2
-                    }),
+                mark,
+                text(step.name())
+                    .size(theme::T_BODY)
+                    .font(theme::MEDIUM)
+                    .color(words),
             ]
             .spacing(theme::S2)
             .align_y(Center),
-        );
-    }
-    bar.into()
+        )
+        .padding([7.0, 14.0])
+        .style(theme::solid(fill, theme::PILL))
+        .into()
+    });
+    container(row(steps).spacing(2))
+        .padding(theme::S1)
+        .style(theme::bar)
+        .into()
 }
 
-/// The setup wizard, to be laid over the page.
+/// The setup, to be laid over everything.
 pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
-    let auth = &app.auth;
-    let mut body = match state.step {
-        Step::Jellyfin => jellyfin_step(state, auth),
-        Step::AniList => anilist_step(state, auth),
-        Step::Sync => sync_step(state, auth),
+    let (auth, step) = (&app.auth, state.step);
+    let is_connected = step.connected(auth);
+    let form = match step {
+        Step::Sync => summary(state, auth),
+        _ if is_connected && !state.again => connected(step, detail(step, auth)),
+        Step::Jellyfin => jellyfin_form(state),
+        Step::AniList => anilist_login::view(&state.anilist, is_connected).map(Msg::AniList),
+        Step::Kura => kura_form(state),
     };
-    if let Some((message, error)) = &state.message {
-        body = body.push(if *error {
+    let message = state.message.as_ref().map(|(message, error)| {
+        if *error {
             ui::error_line(message.as_str())
         } else {
             ui::muted(message.as_str())
-        });
-    }
-    let logged_in = match state.step {
-        Step::Jellyfin => auth.jellyfin_user.is_some(),
-        Step::AniList => auth.anilist_logged_in,
-        Step::Sync => true,
+        }
+    });
+    let card = container(column![form].push(message).spacing(theme::S3))
+        .padding(theme::S5)
+        .width(Fill)
+        .style(theme::dialog);
+
+    let (headline, pitch) = match step {
+        Step::Sync if auth.jellyfin_user.is_some() && auth.anilist_logged_in => (
+            step.pitch().0,
+            "Musubi now matches your library with AniList in the background. Everything here \
+             can be changed later in Settings.",
+        ),
+        Step::Sync if auth.jellyfin_user.is_none() => ("Almost there", step.pitch().1),
+        _ => step.pitch(),
     };
-    let next_label = match (state.step, logged_in) {
-        (Step::Sync, _) => "Finish",
-        (_, true) => "Continue",
-        (_, false) => "Skip this step",
+    let next = match (step, is_connected) {
+        (Step::Sync, _) if auth.jellyfin_user.is_some() => ui::primary("Start watching", Msg::Next),
+        (Step::Sync, _) => ui::primary("Finish", Msg::Next),
+        (_, true) => ui::primary("Continue", Msg::Next),
+        (_, false) => ui::secondary("Skip this step", Msg::Next),
     };
-    let next = if logged_in {
-        ui::primary(next_label, Msg::Next)
-    } else {
-        ui::secondary(next_label, Msg::Next)
-    };
-    let mut actions = row![ui::quiet("Close", Msg::Close), ui::spacer()]
-        .spacing(theme::S2)
-        .align_y(Center);
-    if state.step != Step::Jellyfin {
-        actions = actions.push(ui::secondary("Back", Msg::Back));
-    }
-    let body = column![
-        steps(state.step.number()),
-        ui::divider(),
-        body,
-        ui::divider(),
-        actions.push(next),
+    let actions = row![]
+        .push((step != Step::Jellyfin).then(|| ui::secondary("Back", Msg::Back)))
+        .push(next)
+        .spacing(theme::S2);
+    let words = column![
+        text(headline)
+            .size(theme::T_HERO)
+            .font(theme::DISPLAY)
+            .line_height(1.1),
+        text(pitch)
+            .size(theme::T_CARD)
+            .line_height(1.55)
+            .color(theme::alpha(theme::TEXT, 0.8)),
+        actions,
     ]
-    .spacing(theme::S4);
-    ui::modal(
-        "Set up Musubi",
-        600.0,
-        Element::from(body).map(Message::Setup),
+    .spacing(theme::S5);
+    let content = container(
+        row![
+            words.width(FillPortion(6)),
+            container(card).width(FillPortion(5)),
+        ]
+        .spacing(theme::S6 * 2.0)
+        .align_y(Center),
     )
+    .max_width(1120)
+    .padding(iced::Padding {
+        top: theme::S5,
+        right: ui::PAGE_PADDING,
+        bottom: theme::S6,
+        left: ui::PAGE_PADDING,
+    });
+    let top = row![
+        container(logo::mark(34.0)).width(Fill),
+        steps(step, auth),
+        container(ui::quiet("Set up later", Msg::Close))
+            .width(Fill)
+            .align_x(iced::Right),
+    ]
+    .padding([theme::S3, ui::PAGE_PADDING])
+    .align_y(Center);
+    // In a low window the form scrolls; otherwise it stands in the middle.
+    let body = container(
+        scrollable(container(content).center_x(Fill))
+            .height(Shrink)
+            .style(theme::scroll),
+    )
+    .height(Fill)
+    .align_y(Center);
+    let to = if step == Step::Sync {
+        theme::TRACK
+    } else {
+        theme::BG
+    };
+    let from = if step == Step::Sync {
+        theme::WATCH
+    } else {
+        step.cord()
+    };
+    let page: Element<'a, Msg> = stack![
+        container(Space::new())
+            .width(Fill)
+            .height(Fill)
+            .style(theme::tinted(from, to, 0.0)),
+        container(Space::new())
+            .width(Fill)
+            .height(Fill)
+            .style(theme::sink),
+        column![top, body],
+    ]
+    .into();
+    opaque(page.map(Message::Setup))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_steps_lead_to_the_end_and_back() {
+        for pair in Step::ALL.windows(2) {
+            assert_eq!(pair[0].next(), pair[1]);
+            assert_eq!(pair[1].previous(), pair[0]);
+        }
+        assert_eq!(Step::Sync.next(), Step::Sync);
+        assert_eq!(Step::Jellyfin.previous(), Step::Jellyfin);
+    }
 }

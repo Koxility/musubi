@@ -4,6 +4,37 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Connect your Kura server with an API key in *Settings*.
+- Search Kura's titles, see the latest episodes and request them under *Discover*.
+- See this week's new episodes in the *Calendar*.
+- Follow your requests and Kura's download queue under *Requests*.
+- The setup can connect Kura as well.
+- Browse several titles in the large picture on Home.
+- Titles show their own lettering when your Jellyfin server has it.
+
+### Changed
+
+- A bar at the top replaces the sidebar and groups all pages into a few areas.
+- Your Jellyfin picture opens a menu with settings, connected accounts and the version.
+- The title page has a larger poster and shows episodes as picture cards.
+- Covers fill the whole width in Library, AniList and Kura.
+- *Mapping*, *Sync* and *Requests* show covers and use the space better.
+- The setup fills the window and explains each step.
+- *What's new* shows one version at a time and is easier to read.
+- *Settings* is laid out in two columns, and the save button is always in reach.
+- Connected accounts in *Settings* only show their login form when you want to change it.
+- Faint text is lighter and easier to read.
+
+### Fixed
+
+- The `+1` button on AniList covers is no longer cut off.
+
+### Removed
+
+- The shortcut `Ctrl+B`, along with the sidebar.
+
 ## [0.8.1] - 2026-12-24
 
 ### Changed

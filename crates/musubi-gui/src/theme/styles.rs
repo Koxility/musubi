@@ -62,9 +62,59 @@ pub fn inset(_: &Theme) -> container::Style {
     }
 }
 
-pub fn rail(_: &Theme) -> container::Style {
+/// Surface of the bar at the top. It floats over pictures, so it lets a little through.
+pub fn bar(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SURFACE.into()),
+        background: Some(alpha(BG, 0.78).into()),
+        border: outlined(alpha(TEXT, 0.12), PILL),
+        ..container::Style::default()
+    }
+}
+
+/// Choice in the bar at the top.
+pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(alpha(TEXT, 0.13), TEXT, rounded(PILL)),
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.06), TEXT, rounded(PILL))
+        }
+        _ => flat(Color::TRANSPARENT, alpha(TEXT, 0.74), rounded(PILL)),
+    }
+}
+
+/// Round picture that is a button, with a ring around it while it is active.
+pub fn ringed(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let ring = match (active, status) {
+            (true, _) => alpha(TEXT, 0.7),
+            (false, button::Status::Hovered | button::Status::Pressed) => alpha(TEXT, 0.4),
+            _ => alpha(TEXT, 0.14),
+        };
+        flat(alpha(BG, 0.6), TEXT, outlined(ring, PILL))
+    }
+}
+
+/// A picture that is a button.
+pub fn bare(_: &Theme, _: button::Status) -> button::Style {
+    flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
+}
+
+/// Small mark on a picture, e.g. a runtime.
+pub fn on_picture(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.8).into()),
+        text_color: Some(TEXT),
+        border: rounded(PILL),
+        ..container::Style::default()
+    }
+}
+
+/// A fact about a title: outlined, without a meaning of its own.
+pub fn fact(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.4).into()),
+        text_color: Some(TEXT),
+        border: outlined(alpha(TEXT, 0.16), PILL),
         ..container::Style::default()
     }
 }
@@ -185,6 +235,26 @@ fn vertical(stops: &[(f32, Color)]) -> container::Style {
     }
 }
 
+/// Page background with a breath of `from` in the top left and of `to` in the top right.
+pub fn tinted(from: Color, to: Color, radius: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
+            .add_stop(0.0, mix(BG, from, 0.17))
+            .add_stop(0.6, mix(BG, to, 0.05))
+            .add_stop(1.0, mix(BG, to, 0.12));
+        container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(linear))),
+            border: rounded(radius),
+            ..container::Style::default()
+        }
+    }
+}
+
+/// Fades whatever lies above into the page background.
+pub fn sink(_: &Theme) -> container::Style {
+    vertical(&[(0.0, alpha(BG, 0.0)), (0.75, alpha(BG, 0.9)), (1.0, BG)])
+}
+
 /// Fades a backdrop downwards into the page background.
 pub fn hero_fade(_: &Theme) -> container::Style {
     vertical(&[
@@ -216,6 +286,14 @@ pub fn hero_side(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Gradient(Gradient::Linear(linear))),
         ..container::Style::default()
+    }
+}
+
+/// A dialog in the colour of the page, for one that brings its own coloured head.
+pub fn page_dialog(theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG.into()),
+        ..dialog(theme)
     }
 }
 
@@ -355,7 +433,7 @@ pub fn row_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Entry in the sidebar.
+/// Entry of a list with one active row.
 pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match (active, status) {
         (true, _) => flat(HOVER, TEXT, rounded(RADIUS)),
@@ -505,6 +583,24 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
         placeholder: TEXT_3,
         value: TEXT,
         selection: alpha(TEXT, 0.22),
+    }
+}
+
+/// An input without a frame, for a field that draws its own around more than the text.
+pub fn bare_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: rounded(0.0),
+        ..input(theme, status)
+    }
+}
+
+/// Frame of the large search field.
+pub fn search_field(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(SURFACE.into()),
+        border: outlined(alpha(KURA, 0.45), R_PANEL),
+        ..container::Style::default()
     }
 }
 

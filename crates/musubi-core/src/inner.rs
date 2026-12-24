@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use musubi_domain::{ListEntry, MediaKind, Segment, Viewer};
+use musubi_domain::{KuraAccount, ListEntry, MediaKind, Segment, Viewer};
 use musubi_player::{PlayerBackend, PlayerError, SessionHandle};
 use musubi_store::{Config, Db, Paths, SecretKey, SecretStore, open_secret_store};
 use tokio::sync::{Notify, broadcast};
@@ -45,6 +45,7 @@ pub(crate) struct Inner {
     pub device_id: String,
     pub jellyfin: RwLock<Option<JellyfinSession>>,
     pub anilist: RwLock<Option<AniListSession>>,
+    pub kura: RwLock<Option<crate::kura::KuraSession>>,
     pub viewer: RwLock<Option<Viewer>>,
     pub lists: RwLock<HashMap<MediaKind, Vec<ListEntry>>>,
     pub events: broadcast::Sender<CoreEvent>,
@@ -96,6 +97,8 @@ pub struct AuthStatus {
     pub jellyfin_url: Option<String>,
     pub anilist_user: Option<String>,
     pub anilist_logged_in: bool,
+    /// The account of the Kura API key, while one is connected.
+    pub kura: Option<KuraAccount>,
 }
 
 pub(crate) fn now() -> i64 {
@@ -251,6 +254,7 @@ impl Core {
             device_id,
             jellyfin: RwLock::new(None),
             anilist: RwLock::new(None),
+            kura: RwLock::new(None),
             viewer: RwLock::new(None),
             lists: RwLock::new(HashMap::new()),
             events,
@@ -293,6 +297,8 @@ impl Core {
             };
             *inner.jellyfin.write().unwrap_or_else(|e| e.into_inner()) = Some(session);
         }
+
+        inner.restore_kura().await?;
 
         if let Some(token) = inner.secrets.get(SecretKey::AniListToken)? {
             let client = inner.anilist_client(token)?;
@@ -346,6 +352,7 @@ impl Core {
             jellyfin_url: jellyfin.as_ref().map(|s| s.client.base_url().to_owned()),
             anilist_user: self.inner.viewer().map(|v| v.name),
             anilist_logged_in: self.inner.anilist().is_some(),
+            kura: self.inner.kura().map(|s| s.account),
         }
     }
 

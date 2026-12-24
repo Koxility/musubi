@@ -699,6 +699,19 @@ impl Client {
         self.image(item_id, "Backdrop", max_width).await
     }
 
+    /// The user's profile picture. Fails for users without one.
+    pub async fn avatar(&self, user_id: &str) -> Result<Vec<u8>> {
+        let request = self
+            .request(Method::GET, "UserImage")
+            .query(&[("userId", user_id)]);
+        Ok(Self::send(request).await?.bytes().await?.to_vec())
+    }
+
+    /// The title as a picture with a transparent background. Not every item has one.
+    pub async fn logo(&self, item_id: &str, max_width: u32) -> Result<Vec<u8>> {
+        self.image(item_id, "Logo", max_width).await
+    }
+
     // Wiedergabe -------------------------------------------------------------------------
 
     /// Fragt den Server, wie das Item abgespielt werden soll. GStreamer mit `gst-libav` spielt
