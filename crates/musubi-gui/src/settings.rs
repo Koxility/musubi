@@ -271,7 +271,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
 
 /// Takes over a new or removed Kura login. Other settings that are not saved yet stay as
 /// they are on screen.
-fn kura_changed(app: &mut App) {
+pub fn kura_changed(app: &mut App) {
     app.auth = app.core.auth_status();
     app.config = app.core.config();
     app.settings.kura_url = app.config.kura.url.clone().unwrap_or_default();

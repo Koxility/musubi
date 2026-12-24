@@ -235,6 +235,26 @@ fn vertical(stops: &[(f32, Color)]) -> container::Style {
     }
 }
 
+/// Page background with a breath of `from` in the top left and of `to` in the top right.
+pub fn tinted(from: Color, to: Color, radius: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
+            .add_stop(0.0, mix(BG, from, 0.17))
+            .add_stop(0.6, mix(BG, to, 0.05))
+            .add_stop(1.0, mix(BG, to, 0.12));
+        container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(linear))),
+            border: rounded(radius),
+            ..container::Style::default()
+        }
+    }
+}
+
+/// Fades whatever lies above into the page background.
+pub fn sink(_: &Theme) -> container::Style {
+    vertical(&[(0.0, alpha(BG, 0.0)), (0.75, alpha(BG, 0.9)), (1.0, BG)])
+}
+
 /// Fades a backdrop downwards into the page background.
 pub fn hero_fade(_: &Theme) -> container::Style {
     vertical(&[
@@ -266,6 +286,14 @@ pub fn hero_side(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Gradient(Gradient::Linear(linear))),
         ..container::Style::default()
+    }
+}
+
+/// A dialog in the colour of the page, for one that brings its own coloured head.
+pub fn page_dialog(theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG.into()),
+        ..dialog(theme)
     }
 }
 

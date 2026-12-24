@@ -10,6 +10,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 - Search Kura's titles, see the latest episodes and request them under *Discover*.
 - See this week's new episodes in the *Calendar*.
 - Follow your requests and Kura's download queue under *Requests*.
+- The setup can connect Kura as well.
 - Browse several titles in the large picture on Home.
 - Titles show their own lettering when your Jellyfin server has it.
 
@@ -20,6 +21,8 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 - The title page has a larger poster and shows episodes as picture cards.
 - Covers fill the whole width in Library, AniList and Kura.
 - *Mapping*, *Sync* and *Requests* show covers and use the space better.
+- The setup fills the window and explains each step.
+- *What's new* shows one version at a time and is easier to read.
 - *Settings* is laid out in two columns, and the save button is always in reach.
 - Connected accounts in *Settings* only show their login form when you want to change it.
 - Faint text is lighter and easier to read.

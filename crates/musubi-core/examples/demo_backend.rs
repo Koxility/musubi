@@ -721,6 +721,10 @@ async fn github() -> MockServer {
                 "### Added\n\n- **Demo notes.** The text of the release on GitHub, in full. \
                  With *emphasis*, `code` and [links](https://example.org) as plain words.\n\n\
                  ### Fixed\n\n- **A second section.** Every entry has a title and a text."},
+            {"tag_name": "v0.7.0", "body":
+                "### Added\n\n- A change in a single sentence, without a title.\n\
+                 - Another one.\n\n### Changed\n\n- Something looks different now.\n\n\
+                 ### Removed\n\n- Something nobody used."},
         ])))
         .mount(&server)
         .await;
