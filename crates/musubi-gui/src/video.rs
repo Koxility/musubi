@@ -4,6 +4,7 @@
 //! und Sync laufen dort. GStreamer-Objekte leben auf dem UI-Thread, der
 //! Kern spricht über einen Kanal mit ihnen.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -277,11 +278,31 @@ fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
     }
 }
 
+/// Where playback is. While a jump is loading GStreamer cannot say, and the video widget
+/// turns that into 0; a second jump would then start from the beginning.
+#[derive(Default)]
+struct Playhead(Cell<f64>);
+
+impl Playhead {
+    /// Takes over what the player says, or keeps the last known place while it is silent.
+    fn read(&self, live: Option<f64>) -> f64 {
+        if let Some(live) = live {
+            self.0.set(live);
+        }
+        self.0.get()
+    }
+
+    fn jump(&self, to: f64) {
+        self.0.set(to);
+    }
+}
+
 struct Session {
     events: mpsc::Sender<PlayerEvent>,
     headers: Vec<String>,
     playlist: Playlist,
     video: Option<Video>,
+    playhead: Playhead,
     subtitles_on: bool,
     last_position: Instant,
     /// The parts of the current item that can be skipped.
@@ -302,9 +323,19 @@ impl Session {
         }
     }
 
+    /// Where playback is, in seconds. During a jump that is where it leads.
+    fn position(&self) -> f64 {
+        let live = self
+            .video
+            .as_ref()
+            .and_then(|video| video.pipeline().query_position::<gst::ClockTime>());
+        self.playhead.read(live.map(gst::ClockTime::seconds_f64))
+    }
+
     /// The segment on screen, unless its kind is switched off.
     fn skippable(&self, config: &PlayerConfig) -> Option<(usize, Segment, SkipMode)> {
-        let position = self.video.as_ref()?.position().as_secs_f64();
+        self.video.as_ref()?;
+        let position = self.position();
         let (index, segment) = segment_at(&self.segments, position)?;
         let mode = config.skip_mode(segment.kind);
         (mode != SkipMode::Off).then_some((index, segment, mode))
@@ -327,7 +358,7 @@ impl Session {
 
     fn report_position(&self, video: &Video) {
         self.emit(PlayerEvent::Position {
-            position: video.position().as_secs_f64(),
+            position: self.position(),
             duration: Some(video.duration().as_secs_f64()).filter(|d| *d > 0.0),
             paused: video.paused(),
         });
@@ -453,6 +484,7 @@ fn load(app: &mut App, index: usize) -> Task<Message> {
     };
     session.playlist.index = index;
     session.video = None;
+    session.playhead.jump(item.start_secs.unwrap_or(0.0));
     session.segments.clear();
     session.auto_skipped.clear();
     session.previews = None;
@@ -575,6 +607,7 @@ fn seek(session: &mut Session, target: f64, accurate: bool) {
         tracing::warn!(%error, "seeking failed");
         return;
     }
+    session.playhead.jump(position.as_secs_f64());
     session.emit(PlayerEvent::Seeked);
 }
 
@@ -642,10 +675,7 @@ fn apply(app: &mut App, command: PlayerCommand) -> Task<Message> {
             }
         }
         PlayerCommand::SeekRelative(delta) => {
-            let position = session
-                .video
-                .as_ref()
-                .map_or(0.0, |v| v.position().as_secs_f64());
+            let position = session.position();
             seek_to(session, position + delta);
         }
         PlayerCommand::SeekAbsolute(position) => seek_to(session, position),
@@ -681,6 +711,7 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
                     index: 0,
                 },
                 video: None,
+                playhead: Playhead::default(),
                 subtitles_on: true,
                 last_position: Instant::now(),
                 segments: vec![],
@@ -964,7 +995,7 @@ fn bottom_bar<'a>(state: &'a State, session: &'a Session, video: &'a Video) -> E
     let duration = video.duration().as_secs_f64().max(1.0);
     let position = state
         .seek_preview
-        .unwrap_or_else(|| video.position().as_secs_f64())
+        .unwrap_or_else(|| session.position())
         .min(duration);
     let command = Msg::Control;
     let playlist = &session.playlist;
@@ -1252,6 +1283,17 @@ mod tests {
         list.index = 1;
         assert_eq!(list.next_index(), None);
         assert_eq!(list.previous_index(), Some(0));
+    }
+
+    #[test]
+    fn a_jump_counts_from_where_the_last_one_leads() {
+        let playhead = Playhead::default();
+        assert_eq!(playhead.read(Some(100.0)), 100.0);
+        // The player is silent while it loads.
+        playhead.jump(playhead.read(None) + 10.0);
+        playhead.jump(playhead.read(None) + 10.0);
+        assert_eq!(playhead.read(None), 120.0);
+        assert_eq!(playhead.read(Some(120.5)), 120.5);
     }
 
     #[test]

@@ -4,6 +4,10 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **Jumping 10 seconds no longer starts from the beginning.** Pressing `+10` or `-10` again while the last jump was still loading counted from the start of the video. It now counts from where that jump leads, and the seek bar stays there too.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
