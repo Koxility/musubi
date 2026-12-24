@@ -21,7 +21,8 @@ pub const LINE: Color = Color::from_rgb8(0x26, 0x26, 0x26);
 // Text. `TEXT_3` is also the border of a hovered or focused control.
 pub const TEXT: Color = Color::from_rgb8(0xf5, 0xf5, 0xf5);
 pub const TEXT_2: Color = Color::from_rgb8(0xa1, 0xa1, 0xa1);
-pub const TEXT_3: Color = Color::from_rgb8(0x6b, 0x6b, 0x6b);
+/// 5.3:1 on `BG`, 4.9:1 on `SURFACE`: still readable as small text.
+pub const TEXT_3: Color = Color::from_rgb8(0x84, 0x84, 0x84);
 
 // State only. There is no brand colour: primary actions are `TEXT` on `BG`.
 pub const OK: Color = Color::from_rgb8(0x3e, 0xcf, 0x8e);
