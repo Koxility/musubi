@@ -20,6 +20,7 @@ all = { level = "warn", priority = -1 }
 musubi-domain = { path = "crates/musubi-domain" }
 musubi-jellyfin = { path = "crates/musubi-jellyfin" }
 musubi-anilist = { path = "crates/musubi-anilist" }
+musubi-kura = { path = "crates/musubi-kura" }
 musubi-player = { path = "crates/musubi-player" }
 musubi-store = { path = "crates/musubi-store" }
 musubi-core = { path = "crates/musubi-core" }

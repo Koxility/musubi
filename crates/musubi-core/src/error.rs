@@ -4,6 +4,7 @@ use thiserror::Error;
 pub enum Service {
     Jellyfin,
     AniList,
+    Kura,
 }
 
 impl std::fmt::Display for Service {
@@ -11,6 +12,7 @@ impl std::fmt::Display for Service {
         f.write_str(match self {
             Self::Jellyfin => "Jellyfin",
             Self::AniList => "AniList",
+            Self::Kura => "Kura",
         })
     }
 }
@@ -23,6 +25,8 @@ pub enum CoreError {
     Jellyfin(#[from] musubi_jellyfin::Error),
     #[error(transparent)]
     AniList(#[from] musubi_anilist::Error),
+    #[error(transparent)]
+    Kura(#[from] musubi_kura::Error),
     #[error(transparent)]
     Player(#[from] musubi_player::PlayerError),
     #[error(transparent)]

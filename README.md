@@ -155,12 +155,21 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Library** | Browse, search and filter your Jellyfin library and your favorites; open a title for its seasons, episodes and AniList entry |
 | **AniList** | Airing titles, everything in progress, and your anime and manga lists with editing and `+1` |
 | **Profile** | Your AniList statistics for anime and manga |
+| **Discover** | Search the sites of your Kura server, see the latest episodes, and request a title |
+| **Calendar** | When new episodes come out this week, from Kura |
+| **Requests** | Your requests to Kura and its download queue |
 | **Downloads** | What is on this computer, the download queue, and the folder and space downloads use |
 | **Mapping** | Check and change which AniList entry each season belongs to |
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
 | **Settings** | Accounts, sync and playback options, and updates |
 
 Library and AniList have a view switch at the top right: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel, the arrows in the row header or the thin bar below the cards.
+
+### Kura
+
+With your own [Kura](https://github.com/Koxility/kura) server you can ask for new titles from within Musubi. Create an API key in Kura under *Settings → User → API keys*, then enter Kura's address and the key in Musubi's *Settings*. *Discover*, *Calendar* and *Requests* then appear in the sidebar.
+
+With a user's key, a title you pick becomes a request that an admin of the server decides on. With an admin's key it goes straight into the download queue, and you can accept or reject the requests of others.
 
 ### Updates
 
@@ -184,7 +193,7 @@ Your Jellyfin user needs the permission *Allow media downloading*, which an admi
 
 ### Skipping intros and credits
 
-While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Sync and player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
+While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
 
 The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
 
@@ -198,13 +207,13 @@ Point at the seek bar or drag it to see the scene at that place. The pictures co
 
 Closing the window leaves Musubi in the tray, where it goes on with downloads and tells you about new episodes. Click the icon for the window, or right-click it to quit. Starting Musubi a second time brings back the window as well. Without a tray, closing the window ends Musubi. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) for tray icons.
 
-Under *Settings → Sync and player* you can switch this off, or let Musubi start with your computer.
+Under *Settings → Background* you can switch this off, or let Musubi start with your computer.
 
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| `Ctrl+1` … `Ctrl+8` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Downloads |
+| `Ctrl+1` … `Ctrl+9` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Downloads, Discover (with Kura) |
 | `Ctrl+R` | Refresh |
 | `Ctrl+B` | Show or hide the sidebar |
 | `Esc` | Close a dialog, the detail page or the player |
@@ -245,6 +254,9 @@ library_ids = []            # empty = all libraries
 login_flow = "loopback"     # or "pin", for `musubi login anilist`
 loopback_port = 47823       # only used with your own client
 
+[kura]
+# url = "https://kura.example.org"
+
 [sync]
 auto_sync = true
 watched_threshold = 0.85    # an episode counts as watched at 85 %
@@ -282,7 +294,7 @@ size = "medium"
 | Path | Contents |
 |---|---|
 | `~/.config/musubi/config.toml` | Settings |
-| `~/.config/musubi/credentials.toml` | Login tokens, readable only by you (mode 0600) |
+| `~/.config/musubi/credentials.toml` | Login tokens and the Kura API key, readable only by you (mode 0600) |
 | `~/.local/share/musubi/musubi.db` | Matches, pending AniList writes, cache |
 | `~/.cache/musubi/images/` | Posters and backdrops |
 | `~/.local/state/musubi/` | Logs |

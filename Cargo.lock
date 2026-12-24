@@ -3210,6 +3210,7 @@ dependencies = [
  "musubi-anilist",
  "musubi-domain",
  "musubi-jellyfin",
+ "musubi-kura",
  "musubi-player",
  "musubi-store",
  "open",
@@ -3276,6 +3277,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "musubi-kura"
+version = "0.8.1"
+dependencies = [
+ "musubi-domain",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "url",
  "wiremock",
 ]

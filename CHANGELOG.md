@@ -4,6 +4,18 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Connect your Kura server with an API key in *Settings*.
+- Search Kura's titles, see the latest episodes and request them under *Discover*.
+- See this week's new episodes in the *Calendar*.
+- Follow your requests and Kura's download queue under *Requests*.
+
+### Changed
+
+- *Settings* uses the full width of the window, and the save button is always in reach.
+- Faint text is lighter and easier to read.
+
 ## [0.8.1] - 2026-12-24
 
 ### Changed

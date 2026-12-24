@@ -12,6 +12,7 @@
   facade · matching · sync rules · outbox · playback · downloads
           │             │              │             │
    musubi-jellyfin  musubi-anilist  musubi-player  musubi-store
+   musubi-kura
     REST client     GraphQL, OAuth,  PlayerBackend  config, secrets,
                     rate limiter     commands,      SQLite
                                      events
@@ -35,7 +36,7 @@ The GUI is pure Rust without system toolkits like GTK and looks the same on ever
 - Each page owns its state, messages and view, and `app.rs` wires them to the core.
 - The design system lives in `theme/`: `tokens.rs` names every colour, spacing step, radius and font size, `fonts.rs` embeds Geist (interface) and Geist Mono (versions and other fixed text), and `styles.rs` builds all widget styles from those tokens. Pages use the tokens and the components in `ui.rs` instead of literals.
 - The look is shared with [Kura](https://github.com/Koxility/kura): the neutral scale (`BG`, `SURFACE`, `HOVER`, `LINE`, `TEXT`, `TEXT_2`, `TEXT_3`), the state colours (`OK`, `WARN`, `BAD`, `INFO`), the 8px radius and the type sizes are the values of Kura's `tokens.css`. There is no brand colour: a primary action is `TEXT` on `BG` turned around, everything else is outlined or bare, and surfaces are flat with hairline borders. `INFO` blue is used for updates only.
-- Two accent colours carry meaning on top of that. Red (`WATCH`) marks watching in Jellyfin: playback progress, the Jellyfin connection, unwatched counts. Teal (`TRACK`) marks tracking on AniList: status, list progress, sync, the `+1` pill. They mark things and never fill a large area; buttons do not use them. The knot mark shows where a title is connected to both.
+- Two accent colours carry meaning on top of that. Red (`WATCH`) marks watching in Jellyfin: playback progress, the Jellyfin connection, unwatched counts. Teal (`TRACK`) marks tracking on AniList: status, list progress, sync, the `+1` pill. They mark things and never fill a large area; buttons do not use them. The knot mark shows where a title is connected to both. Violet (`KURA`, the accent of Kura's `tokens.css`) marks what comes from the Kura server in the same way.
 - The logo has one source, `packaging/musubi.svg`. `logo.rs` draws it in the sidebar and the About line and renders it with resvg for the window icon; the launcher entry installs the same file.
 - Icons are hand-made SVGs in `icons.rs`, rendered by resvg. A test parses every icon with usvg so a broken one cannot silently disappear.
 - Library and AniList offer a grid and a list in three sizes. The choice is stored per page in `config.toml` (`[ui.library]`, `[ui.anilist]`) through `Core::update_config`.
@@ -169,6 +170,17 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 - **Without the server.** When it cannot be reached (no connection or a 5xx, not a refusal), the episodes of a series come from its downloads, and a title opens from the cached library.
 - **Folders.** A download keeps the full path it was given, so changing the folder only affects new downloads. The folder dialog comes from the desktop portal through `rfd`.
 
+### Kura
+
+`musubi-kura` is the client for the `/api/v1` of a [Kura](https://github.com/Koxility/kura) server, `musubi-core/src/kura.rs` holds the session, and the GUI's `kura/` has the pages. The sidebar group and the pages only exist while a key is connected.
+
+- **Login.** `connect_kura` asks `GET /status` who the key belongs to and saves key and address only after that. Name and role are kept, so a start needs no request; Discover asks again and takes over a changed role.
+- **Role.** An admin's order goes to `POST /queue` and downloads right away, everyone else's to `POST /requests`, as in Kura's own web app.
+- **Suggestions.** The full list of a site is loaded once and matched in memory (`KuraCatalog`), because a request per keystroke would be too slow. That list has no covers, so the pages of the suggestions are read once typing pauses.
+- **Covers** come through Kura's `/cover`. Musubi itself never contacts the sites.
+- **Requests and queue** are read every three seconds while their page is open, and not otherwise.
+- **Unknown values** in answers are accepted, because Kura may add some at any time.
+
 ### Updates
 
 `musubi-core/src/updates.rs` holds the whole update flow; the GUI only calls `check_for_update` once at startup and `install_update` when the button is pressed.
@@ -182,6 +194,7 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 ## Security
 
 - **Credentials.** By default they live in `credentials.toml` with mode 0600 in a 0700 directory, written atomically. More permissive modes abort startup. Secret Service can be chosen in the config.
+- **Kura.** The API key has the rights of its account. It is kept with the other credentials and only sent to the address it was entered for. *Disconnect* forgets it here; deleting it in Kura ends its access.
 - **Passwords and tokens.** Passwords are never stored. Tokens are held as `SecretString` and never appear in logs.
 - **Updates.** A release archive is installed only after it matches its published checksum, and nothing is ever run as root by Musubi itself: package installs go through `makepkg` and pacman in a terminal the user sees. The check sends Musubi's version in the user agent and nothing about accounts or the library.
 - **AniList login.** It uses the implicit grant, so no client secret is needed. The client ID comes from the user's config or, failing that, is the one of Musubi's own AniList client (`oauth::BUILTIN_CLIENT_ID`); either way the token AniList issues is personal to the user who approved. The loopback server listens on 127.0.0.1 only, checks the Host header, and uses a random path per login. It accepts the token only after verifying it with `Viewer`.

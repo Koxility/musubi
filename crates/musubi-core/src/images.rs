@@ -13,7 +13,12 @@ fn cache_name(prefix: &str, key: &str) -> String {
 }
 
 impl Core {
-    async fn store_image(&self, path: &PathBuf, bytes: &[u8]) -> Result<()> {
+    /// Where the copy of a picture lies or will lie.
+    pub(crate) fn image_path(&self, prefix: &str, key: &str) -> PathBuf {
+        self.inner.paths.images_dir().join(cache_name(prefix, key))
+    }
+
+    pub(crate) async fn store_image(&self, path: &PathBuf, bytes: &[u8]) -> Result<()> {
         let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
         tokio::fs::write(&tmp, bytes).await?;
         tokio::fs::rename(&tmp, path).await?;

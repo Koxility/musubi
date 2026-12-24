@@ -18,8 +18,8 @@ use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
-    theme, updates, video, whats_new, window,
+    anilist, downloads, finished, home, kura, library, logo, mapping, profile, settings, setup,
+    sync, theme, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -46,11 +46,24 @@ pub enum Page {
     Settings,
     Profile,
     Downloads,
+    KuraDiscover,
+    KuraCalendar,
+    KuraRequests,
 }
 
-/// Order of the shortcuts Ctrl+1 to Ctrl+8. New pages go at the end, so the shortcuts
-/// people know stay the same.
-const NAVIGATION: [(Page, &str); 8] = [
+impl Page {
+    /// Whether the page only exists while a Kura server is connected.
+    fn needs_kura(self) -> bool {
+        matches!(
+            self,
+            Self::KuraDiscover | Self::KuraCalendar | Self::KuraRequests
+        )
+    }
+}
+
+/// Order of the shortcuts Ctrl+1 to Ctrl+9. New pages go at the end, so the shortcuts
+/// people know stay the same. Pages after the ninth have none.
+const NAVIGATION: [(Page, &str); 11] = [
     (Page::Home, "Home"),
     (Page::Library, "Library"),
     (Page::AniList, "AniList"),
@@ -59,13 +72,17 @@ const NAVIGATION: [(Page, &str); 8] = [
     (Page::Settings, "Settings"),
     (Page::Profile, "Profile"),
     (Page::Downloads, "Downloads"),
+    (Page::KuraDiscover, "Discover"),
+    (Page::KuraCalendar, "Calendar"),
+    (Page::KuraRequests, "Requests"),
 ];
 
 /// A group of the sidebar: name, cord colour and its pages.
 type RailGroup = (&'static str, Color, &'static [(Page, Icon)]);
 
-/// The sidebar in four groups, each with its cord colour.
-const RAIL: [RailGroup; 4] = [
+/// The sidebar in groups, each with its cord colour. The one for Kura only shows while a
+/// server is connected.
+const RAIL: [RailGroup; 5] = [
     (
         "Watch",
         theme::WATCH,
@@ -76,6 +93,15 @@ const RAIL: [RailGroup; 4] = [
         theme::TRACK,
         &[(Page::AniList, Icon::List), (Page::Profile, Icon::Profile)],
     ),
+    (
+        "Kura",
+        theme::KURA,
+        &[
+            (Page::KuraDiscover, Icon::Search),
+            (Page::KuraCalendar, Icon::Calendar),
+            (Page::KuraRequests, Icon::Inbox),
+        ],
+    ),
     ("Offline", theme::TEXT, &[(Page::Downloads, Icon::Download)]),
     (
         "Connect",
@@ -85,7 +111,7 @@ const RAIL: [RailGroup; 4] = [
 ];
 
 const SHORTCUTS: [(&str, &str); 13] = [
-    ("Ctrl+1 to 8", "Switch page"),
+    ("Ctrl+1 to 9", "Switch page"),
     ("Ctrl+B", "Show or hide the sidebar"),
     ("Ctrl+R", "Refresh"),
     (
@@ -125,6 +151,7 @@ pub enum Message {
     Settings(settings::Msg),
     Profile(profile::Msg),
     Downloads(downloads::Msg),
+    Kura(kura::Msg),
     Setup(setup::Msg),
     Update(updates::Msg),
     Finished(finished::Msg),
@@ -148,6 +175,7 @@ pub struct App {
     pub settings: settings::State,
     pub profile: profile::State,
     pub downloads: downloads::State,
+    pub kura: kura::State,
     pub setup: Option<setup::State>,
     /// The window, unless Musubi runs in the tray only.
     pub window: Option<iced::window::Id>,
@@ -216,6 +244,8 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
             Key::Character("f") => Some(video::Key::Fullscreen),
             Key::Character("m") => Some(video::Key::Mute),
             Key::Character("s") => Some(video::Key::Skip),
+            Key::Named(Named::ArrowUp) => return Some(Message::Kura(kura::Msg::Move(-1))),
+            Key::Named(Named::ArrowDown) => return Some(Message::Kura(kura::Msg::Move(1))),
             _ => None,
         };
         if let Some(video_key) = video_key {
@@ -291,6 +321,7 @@ impl App {
             settings: settings::State::new(&config, core.autostart()),
             profile: profile::State::default(),
             downloads: downloads::State::default(),
+            kura: kura::State::default(),
             updates: updates::State::default(),
             finished: finished::State::default(),
             now: unix_now(),
@@ -455,6 +486,9 @@ impl App {
             CoreEvent::AuthRequired(Service::Jellyfin) => {
                 self.toast("Jellyfin session expired, please log in again", false);
             }
+            CoreEvent::AuthRequired(Service::Kura) => {
+                self.toast("Kura no longer accepts the API key", false);
+            }
             CoreEvent::TokenExpiring { days } => {
                 self.toast(
                     format!("AniList token expires in {days} days, please log in again"),
@@ -474,11 +508,15 @@ impl App {
         self.library.detail = None;
         self.anilist.close_modal();
         self.mapping.close_modal();
+        self.kura.close_modal();
         self.help = false;
     }
 
     /// Wechselt die Seite und lädt ihre Daten neu.
     fn navigate(&mut self, page: Page) -> Task<Message> {
+        if page.needs_kura() && self.auth.kura.is_none() {
+            return Task::none();
+        }
         self.reset_view(page);
         match page {
             Page::Home => home::load(self),
@@ -487,6 +525,11 @@ impl App {
             Page::Sync => sync::load(self),
             Page::Profile => profile::load(self),
             Page::Downloads => downloads::load(self),
+            Page::KuraDiscover => Task::batch([
+                kura::load(self, false),
+                iced::widget::operation::focus(ui::KURA_SEARCH),
+            ]),
+            Page::KuraCalendar | Page::KuraRequests => kura::load(self, false),
             Page::AniList | Page::Settings => Task::none(),
         }
     }
@@ -499,6 +542,8 @@ impl App {
             || self.anilist.close_modal()
             || self.mapping.close_modal()
             || self.finished.close_modal()
+            || self.kura.close_modal()
+            || (self.page == Page::KuraDiscover && self.kura.clear_search())
         {
         } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
             return self.close_detail();
@@ -558,7 +603,8 @@ impl App {
                 } else {
                     Task::none()
                 };
-                return Task::batch([self.load_everything(), profile]);
+                let kura = kura::load(self, true);
+                return Task::batch([self.load_everything(), profile, kura]);
             }
             Message::Tick => {
                 self.now = unix_now();
@@ -569,6 +615,7 @@ impl App {
                 {
                     self.toast = None;
                 }
+                return kura::tick(self);
             }
             Message::Escape if self.video.is_active() => {
                 return video::update(self, video::Msg::Stop);
@@ -598,6 +645,7 @@ impl App {
             Message::Settings(msg) => return settings::update(self, msg),
             Message::Profile(msg) => return profile::update(self, msg),
             Message::Downloads(msg) => return downloads::update(self, msg),
+            Message::Kura(msg) => return kura::update(self, msg),
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
             Message::Finished(msg) => return finished::update(self, msg),
@@ -710,6 +758,9 @@ impl App {
         .align_y(Center);
         let mut groups = column![].spacing(theme::S5);
         for (name, cord, pages) in RAIL {
+            if self.auth.kura.is_none() && pages.iter().any(|(page, _)| page.needs_kura()) {
+                continue;
+            }
             let items = pages
                 .iter()
                 .map(|(page, glyph)| self.nav_item(*page, *glyph, cord));
@@ -744,13 +795,17 @@ impl App {
             .size(theme::T_CAPTION)
             .font(theme::MONO)
             .color(theme::TEXT_3);
-        let mut footer = column![
-            Self::account_line("Jellyfin", self.auth.jellyfin_user.as_deref(), theme::WATCH),
-            Self::account_line("AniList", self.auth.anilist_user.as_deref(), theme::TRACK),
-            version,
-        ]
-        .spacing(6)
-        .padding([0.0, theme::S4]);
+        let mut footer =
+            column![
+                Self::account_line("Jellyfin", self.auth.jellyfin_user.as_deref(), theme::WATCH),
+                Self::account_line("AniList", self.auth.anilist_user.as_deref(), theme::TRACK),
+            ]
+            .push(self.auth.kura.as_ref().map(|account| {
+                Self::account_line("Kura", Some(account.name.as_str()), theme::KURA)
+            }))
+            .push(version)
+            .spacing(6)
+            .padding([0.0, theme::S4]);
         // Directly under the version, and only when a newer one is out.
         if let Some(badge) = updates::badge(&self.updates) {
             footer = footer.push(badge);
@@ -764,8 +819,8 @@ impl App {
                     // The menu button keeps its place when the rail hides.
                     left: 0.0,
                 }),
-                groups,
-                Space::new().height(Fill),
+                // In a low window the groups scroll, and Settings below them stays in reach.
+                ui::scroll(groups),
                 matching,
                 self.nav_item(Page::Settings, Icon::Settings, theme::TEXT),
                 ui::divider(),
@@ -860,6 +915,7 @@ impl App {
             Page::Settings => settings::view(self),
             Page::Profile => profile::view(self),
             Page::Downloads => downloads::view(self),
+            Page::KuraDiscover | Page::KuraCalendar | Page::KuraRequests => kura::view(self),
         }
     }
 
@@ -926,6 +982,7 @@ impl App {
         stack![shell]
             .push(anilist::dialog(self))
             .push(mapping::dialog(self))
+            .push(kura::dialog(self))
             .push(updates::dialog(self))
             .push(finished::dialog(self))
             .push(whats_new::dialog(self))
@@ -1227,6 +1284,22 @@ mod tests {
         assert!(app.shows_detail());
     }
 
+    #[tokio::test]
+    async fn kura_pages_do_not_open_without_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Settings;
+        let _ = app.update(Message::Navigate(Page::KuraDiscover));
+        assert_eq!(app.page, Page::Settings);
+
+        app.auth.kura = Some(musubi_core::domain::KuraAccount {
+            name: "eden".to_owned(),
+            admin: false,
+        });
+        let _ = app.update(Message::Navigate(Page::KuraDiscover));
+        assert_eq!(app.page, Page::KuraDiscover);
+    }
+
     #[test]
     fn number_shortcuts_switch_pages_and_ignore_zero() {
         let two = press(Key::Character("2".into()), keyboard::Modifiers::CTRL);
@@ -1236,7 +1309,8 @@ mod tests {
         assert!(matches!(seven, Some(Message::Navigate(Page::Profile))));
         let eight = press(Key::Character("8".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(eight, Some(Message::Navigate(Page::Downloads))));
-        assert!(press(Key::Character("9".into()), keyboard::Modifiers::CTRL).is_none());
+        let nine = press(Key::Character("9".into()), keyboard::Modifiers::CTRL);
+        assert!(matches!(nine, Some(Message::Navigate(Page::KuraDiscover))));
         assert!(press(Key::Character("2".into()), keyboard::Modifiers::empty()).is_none());
     }
 }

@@ -32,6 +32,7 @@ pub enum SecretError {
 pub enum SecretKey {
     JellyfinToken,
     AniListToken,
+    KuraApiKey,
 }
 
 impl SecretKey {
@@ -39,6 +40,7 @@ impl SecretKey {
         match self {
             Self::JellyfinToken => "jellyfin_token",
             Self::AniListToken => "anilist_token",
+            Self::KuraApiKey => "kura_api_key",
         }
     }
 }

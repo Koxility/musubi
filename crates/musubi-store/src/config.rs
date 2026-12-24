@@ -23,6 +23,7 @@ pub enum ConfigError {
 pub struct Config {
     pub jellyfin: JellyfinConfig,
     pub anilist: AniListConfig,
+    pub kura: KuraConfig,
     pub sync: SyncConfig,
     pub player: PlayerConfig,
     pub secrets: SecretsConfig,
@@ -68,6 +69,13 @@ pub struct JellyfinConfig {
     pub library_ids: Vec<String>,
     /// Maximale Bitrate in bit/s. Ohne Wert entscheidet der Server.
     pub max_bitrate: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KuraConfig {
+    /// Address of the Kura server, e.g. `https://kura.example.org`.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

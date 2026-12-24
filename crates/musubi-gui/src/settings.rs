@@ -1,8 +1,8 @@
 //! Logins and settings.
 
-use iced::widget::{column, container, row, slider, text};
-use iced::{Center, Element, Fill, Task};
-use musubi_core::domain::SegmentKind;
+use iced::widget::{Column, column, container, responsive, row, slider, text};
+use iced::{Center, Element, Fill, Shrink, Task};
+use musubi_core::domain::{KuraAccount, SegmentKind};
 use musubi_core::{Config, PlayerConfig, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
@@ -11,6 +11,10 @@ use crate::{logo, quick_connect, setup, theme, ui, updates, whats_new, window};
 
 /// Whoever answers the online lookup of skip times.
 const SKIP_TIMES_URL: &str = "https://theintrodb.org";
+/// Widest the page gets; it stays centred in a larger window.
+const PAGE_WIDTH: f32 = 1320.0;
+/// From this width on, accounts and preferences stand side by side.
+const TWO_COLUMNS: f32 = 960.0;
 
 #[derive(Default)]
 pub struct State {
@@ -18,6 +22,10 @@ pub struct State {
     user: String,
     password: String,
     api_key: String,
+    kura_url: String,
+    kura_key: String,
+    /// The Kura key is being checked.
+    kura_busy: bool,
     quick: quick_connect::State,
     anilist: anilist_login::State,
     auto_sync: bool,
@@ -45,6 +53,8 @@ impl State {
         self.url = config.jellyfin.url.clone().unwrap_or_default();
         self.password.clear();
         self.api_key.clear();
+        self.kura_url = config.kura.url.clone().unwrap_or_default();
+        self.kura_key.clear();
         self.anilist.reload(config);
         self.auto_sync = config.sync.auto_sync;
         self.threshold = config.sync.watched_threshold * 100.0;
@@ -73,6 +83,8 @@ pub enum Edit {
     User(String),
     Password(String),
     ApiKey(String),
+    KuraUrl(String),
+    KuraKey(String),
     AutoSync(bool),
     Threshold(f64),
     Autoplay(bool),
@@ -93,6 +105,10 @@ pub enum Msg {
     AniList(anilist_login::Msg),
     LogoutJellyfin,
     LogoutAniList,
+    ConnectKura,
+    DisconnectKura,
+    KuraConnected(Result<KuraAccount, String>),
+    KuraDisconnected(Result<(), String>),
     LoggedIn(Result<String, String>),
     Save,
     RunSetup,
@@ -113,6 +129,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::User(v) => s.user = v,
                 Edit::Password(v) => s.password = v,
                 Edit::ApiKey(v) => s.api_key = v,
+                Edit::KuraUrl(v) => s.kura_url = v,
+                Edit::KuraKey(v) => s.kura_key = v,
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
                 Edit::Autoplay(v) => s.player.autoplay_next = v,
@@ -182,6 +200,41 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 logged_in,
             );
         }
+        Msg::ConnectKura => {
+            let s = &mut app.settings;
+            if s.kura_busy {
+                return Task::none();
+            }
+            if s.kura_url.trim().is_empty() || s.kura_key.trim().is_empty() {
+                app.toast("Kura's address and an API key are required.", false);
+                return Task::none();
+            }
+            s.kura_busy = true;
+            let (url, key) = (s.kura_url.clone(), s.kura_key.clone().into());
+            return ui::perform(
+                async move { core.connect_kura(&url, &key).await },
+                |result| Message::Settings(Msg::KuraConnected(result)),
+            );
+        }
+        Msg::KuraConnected(result) => {
+            app.settings.kura_busy = false;
+            match result {
+                Ok(account) => {
+                    kura_changed(app);
+                    app.toast(format!("Connected to Kura as {}", account.name), true);
+                }
+                Err(error) => app.toast(error, false),
+            }
+        }
+        Msg::DisconnectKura => {
+            return ui::perform(async move { core.disconnect_kura().await }, |result| {
+                Message::Settings(Msg::KuraDisconnected(result))
+            });
+        }
+        Msg::KuraDisconnected(result) => {
+            kura_changed(app);
+            app.report(result);
+        }
         Msg::LoggedIn(Ok(name)) => {
             app.toast(format!("Done: {name}"), true);
             return app.after_auth_change();
@@ -208,6 +261,16 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::RunSetup => app.setup = Some(setup::State::new(&app.config, &app.auth)),
     }
     Task::none()
+}
+
+/// Takes over a new or removed Kura login. Other settings that are not saved yet stay as
+/// they are on screen.
+fn kura_changed(app: &mut App) {
+    app.auth = app.core.auth_status();
+    app.config = app.core.config();
+    app.settings.kura_url = app.config.kura.url.clone().unwrap_or_default();
+    app.settings.kura_key.clear();
+    app.kura.reset();
 }
 
 /// Head of a section: the name on the left, the connection state on the right in the
@@ -275,8 +338,9 @@ fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
             "The times come from your Jellyfin server (10.10 or newer), where a plugin such as \
              Intro Skipper detects them."
         ),
-        ui::toggle(
+        ui::setting(
             "Look up missing times online",
+            None,
             player.skip_times_online,
             |v| Msg::Edit(Edit::SkipTimesOnline(v))
         ),
@@ -287,7 +351,7 @@ fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
         .spacing(theme::S2)
         .align_y(Center),
     ]
-    .spacing(theme::S2)
+    .spacing(theme::S3)
     .into()
 }
 
@@ -328,10 +392,10 @@ fn about(app: &App) -> Element<'_, Message> {
     }
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
+fn jellyfin(app: &App) -> Element<'_, Msg> {
     let s = &app.settings;
     let edit = |wrap: fn(String) -> Edit| move |v: String| Msg::Edit(wrap(v));
-    let jellyfin = column![
+    column![
         service_head(
             "Jellyfin",
             app.auth.jellyfin_user.is_some(),
@@ -363,101 +427,204 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .align_y(Center),
         quick_connect::view(&s.quick).map(Msg::Quick),
     ]
-    .spacing(theme::S3);
-    let anilist = column![
+    .spacing(theme::S3)
+    .into()
+}
+
+fn anilist(app: &App) -> Element<'_, Msg> {
+    column![
         service_head(
             "AniList",
             app.auth.anilist_logged_in,
             setup::anilist_status(&app.auth),
             theme::TRACK
         ),
-        anilist_login::view(&s.anilist, app.auth.anilist_logged_in).map(Msg::AniList),
+        anilist_login::view(&app.settings.anilist, app.auth.anilist_logged_in).map(Msg::AniList),
         row![ui::quiet("Log out", Msg::LogoutAniList)],
     ]
-    .spacing(theme::S3);
-    let preferences = column![
-        ui::heading("Sync and player"),
-        ui::toggle(
+    .spacing(theme::S3)
+    .into()
+}
+
+fn kura(app: &App) -> Element<'_, Msg> {
+    let s = &app.settings;
+    let account = app.auth.kura.as_ref();
+    let status = account.map_or_else(String::new, |account| account.name.clone());
+    let key_label = if account.is_some() {
+        "Kura API key (saved; enter another to replace it)"
+    } else {
+        "Kura API key"
+    };
+    let action = if s.kura_busy {
+        ui::muted("Checking the key…")
+    } else {
+        ui::primary("Connect to Kura", Msg::ConnectKura)
+    };
+    column![
+        service_head("Kura", account.is_some(), status, theme::KURA),
+        ui::muted(
+            "Adds Discover, Calendar and Requests to the sidebar. Create the key in Kura under \
+             Settings → User → API keys."
+        ),
+        ui::field("Kura address", &s.kura_url, |v| Msg::Edit(Edit::KuraUrl(v))),
+        ui::secret_field(
+            key_label,
+            &s.kura_key,
+            |v| Msg::Edit(Edit::KuraKey(v)),
+            Some(Msg::ConnectKura)
+        ),
+        row![action]
+            .push(account.map(|_| ui::quiet("Disconnect", Msg::DisconnectKura)))
+            .spacing(theme::S2)
+            .align_y(Center),
+    ]
+    .spacing(theme::S3)
+    .into()
+}
+
+fn sync(s: &State) -> Element<'_, Msg> {
+    column![
+        ui::heading("Sync"),
+        ui::setting(
             "Update AniList automatically while watching",
+            None,
             s.auto_sync,
             |v| Msg::Edit(Edit::AutoSync(v))
         ),
-        ui::toggle(
+        ui::setting(
             "Ask for a score when I finish a title",
+            None,
             s.ask_for_score,
             |v| Msg::Edit(Edit::AskForScore(v))
         ),
-        ui::toggle(
-            "Notify me when an episode I am waiting for has aired",
-            s.notify,
-            |v| Msg::Edit(Edit::Notify(v))
-        ),
-        ui::toggle(
-            "Notify me when it is on my Jellyfin server",
-            s.notify_on_server,
-            |v| Msg::Edit(Edit::NotifyOnServer(v))
-        ),
-        ui::toggle(
-            "Play the next episode automatically",
-            s.player.autoplay_next,
-            |v| { Msg::Edit(Edit::Autoplay(v)) }
-        ),
-        skipping(&s.player),
         column![
             row![
-                text("Count an episode as watched at").size(theme::T_BODY),
+                text("Count an episode as watched at")
+                    .size(theme::T_BODY)
+                    .width(Fill),
                 text(format!("{:.0}%", s.threshold))
                     .size(theme::T_BODY)
                     .font(theme::SEMIBOLD)
                     .color(theme::TEXT),
-            ]
-            .spacing(6),
+            ],
             slider(50.0..=100.0, s.threshold, |v| Msg::Edit(Edit::Threshold(v)))
                 .step(1.0)
                 .style(theme::form_slider),
         ]
         .spacing(theme::S2),
-        column![
-            ui::toggle(
-                "Keep running in the background when I close the window",
-                s.keep_running,
-                |v| Msg::Edit(Edit::KeepRunning(v))
-            ),
-            ui::muted(
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+fn player(s: &State) -> Element<'_, Msg> {
+    column![
+        ui::heading("Player"),
+        ui::setting(
+            "Play the next episode automatically",
+            None,
+            s.player.autoplay_next,
+            |v| Msg::Edit(Edit::Autoplay(v))
+        ),
+        skipping(&s.player),
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+fn notifications(s: &State) -> Element<'_, Msg> {
+    column![
+        ui::heading("Notifications"),
+        ui::setting(
+            "When an episode I am waiting for has aired",
+            None,
+            s.notify,
+            |v| Msg::Edit(Edit::Notify(v))
+        ),
+        ui::setting(
+            "When it is on my Jellyfin server",
+            None,
+            s.notify_on_server,
+            |v| Msg::Edit(Edit::NotifyOnServer(v))
+        ),
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+fn background(s: &State) -> Element<'_, Msg> {
+    column![
+        ui::heading("Background"),
+        ui::setting(
+            "Keep running when I close the window",
+            Some(
                 "New episodes are announced and downloads go on. The tray icon brings the \
                  window back; without a tray, closing the window ends Musubi."
             ),
-        ]
-        .spacing(theme::S2),
-        ui::toggle("Start with the computer, in the tray", s.autostart, |v| {
-            Msg::Edit(Edit::Autostart(v))
-        }),
-        row![ui::primary("Save settings", Msg::Save)],
+            s.keep_running,
+            |v| Msg::Edit(Edit::KeepRunning(v))
+        ),
+        ui::setting(
+            "Start with the computer, in the tray",
+            None,
+            s.autostart,
+            |v| Msg::Edit(Edit::Autostart(v))
+        ),
     ]
-    .spacing(theme::S4);
+    .spacing(theme::S4)
+    .into()
+}
+
+fn stacked(parts: Vec<Element<'_, Msg>>) -> Column<'_, Msg> {
+    column(parts.into_iter().map(ui::card)).spacing(theme::S4)
+}
+
+/// The cards: accounts on the left, preferences on the right, or all in one column when the
+/// window is narrow.
+fn cards(app: &App) -> Element<'_, Msg> {
+    responsive(move |size| {
+        let s = &app.settings;
+        let accounts = stacked(vec![jellyfin(app), anilist(app), kura(app)]);
+        let preferences = stacked(vec![sync(s), player(s), notifications(s), background(s)]);
+        if size.width >= TWO_COLUMNS {
+            row![accounts.width(Fill), preferences.width(Fill)]
+                .spacing(theme::S4)
+                .into()
+        } else {
+            column![accounts, preferences].spacing(theme::S4).into()
+        }
+    })
+    .height(Shrink)
+    .into()
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let sides = |content, top, bottom| {
+        container(container(content).max_width(PAGE_WIDTH))
+            .center_x(Fill)
+            .padding(iced::Padding {
+                top,
+                right: ui::PAGE_PADDING,
+                bottom,
+                left: ui::PAGE_PADDING,
+            })
+    };
+    // Stays in place, so saving is in reach from every card.
     let header: Element<'_, Msg> = ui::page_header(
         "Settings",
         None,
-        vec![ui::secondary("Run setup again", Msg::RunSetup)],
+        vec![
+            ui::quiet("Run setup again", Msg::RunSetup),
+            ui::primary("Save settings", Msg::Save),
+        ],
     );
-    let cards = [
-        header,
-        ui::card(jellyfin),
-        ui::card(anilist),
-        ui::card(preferences),
-        ui::divider(),
+    let body: Element<'_, Message> =
+        column![cards(app).map(Message::Settings), ui::divider(), about(app)]
+            .spacing(theme::S4)
+            .into();
+    column![
+        sides(header.map(Message::Settings), theme::S5, theme::S4),
+        ui::scroll(sides(body, 0.0, theme::S6)),
     ]
-    .into_iter()
-    .map(|part| part.map(Message::Settings));
-    let body = column(cards)
-        .push(about(app))
-        .spacing(theme::S4)
-        .max_width(820)
-        .padding(iced::Padding {
-            top: theme::S5,
-            right: ui::PAGE_PADDING,
-            bottom: theme::S6,
-            left: ui::PAGE_PADDING,
-        });
-    ui::scroll(body)
+    .into()
 }

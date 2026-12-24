@@ -508,6 +508,24 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     }
 }
 
+/// An input without a frame, for a field that draws its own around more than the text.
+pub fn bare_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: rounded(0.0),
+        ..input(theme, status)
+    }
+}
+
+/// Frame of the large search field.
+pub fn search_field(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(SURFACE.into()),
+        border: outlined(alpha(KURA, 0.45), R_PANEL),
+        ..container::Style::default()
+    }
+}
+
 pub fn pick(_: &Theme, status: pick_list::Status) -> pick_list::Style {
     let border = match status {
         pick_list::Status::Active => LINE,

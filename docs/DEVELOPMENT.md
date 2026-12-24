@@ -44,7 +44,7 @@ The end-to-end tests in `crates/musubi-core/tests/e2e.rs` run against mock serve
 
 ## Running without real servers
 
-The demo backend starts mock Jellyfin and AniList servers and prints their URLs. Jellyfin accepts any user name and password. An optional video file gets streamed for every episode:
+The demo backend starts mock Jellyfin, AniList and Kura servers and prints their URLs. Jellyfin accepts any user name and password. An optional video file gets streamed for every episode:
 
 ```bash
 cargo run -p musubi-core --example demo_backend -- path/to/video.mkv
@@ -54,7 +54,7 @@ Debug builds send AniList requests to `MUSUBI_DEV_ANILIST_ENDPOINT` when it is s
 
 With `--update` the demo also stands in for GitHub and announces a release far ahead of any real one. It prints an `UPDATE` URL; point `MUSUBI_DEV_UPDATE_ENDPOINT` at it (debug builds only) to see the update pill in the sidebar and the active button in Settings. Without the variable the app asks GitHub and shows itself as up to date.
 
-The demo serves generated artwork, anime and manga lists and profile statistics, so every page has content. With `--login` it also logs the profile under the usual XDG paths in to both mock servers. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` at a scratch directory for both the demo and the app to try the GUI without touching your real profile:
+The demo serves generated artwork, anime and manga lists and profile statistics, so every page has content. With `--login` it also logs the profile under the usual XDG paths in to all of them. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` at a scratch directory for both the demo and the app to try the GUI without touching your real profile:
 
 ```bash
 cargo run -p musubi-core --example demo_backend -- --login

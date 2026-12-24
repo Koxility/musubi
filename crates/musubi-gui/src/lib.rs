@@ -11,6 +11,7 @@ mod finished;
 mod home;
 mod icons;
 mod images;
+mod kura;
 mod library;
 mod logo;
 mod mapping;

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListEntry, ListStatus, Mapping, MappingSource, MediaKind,
-    Previews, Segment, SegmentKind, resolve_episode,
+    EntryPatch, ItemKind, KuraOrder, KuraOrdered, KuraPick, KuraSite, LibraryItem, ListEntry,
+    ListStatus, Mapping, MappingSource, MediaKind, Previews, Segment, SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -2475,4 +2475,97 @@ async fn release_notes_reach_from_the_last_seen_version_to_this_one() {
         [now.clone(), ("0.2.0".to_owned(), String::new())]
     );
     assert_eq!(texts(core.release_notes(None).await.unwrap()), [now]);
+}
+
+#[tokio::test]
+async fn kura_is_connected_by_key_and_remembered() {
+    let server = MockServer::start().await;
+    let status = |role: &str| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "user": {"id": 1, "name": "eden", "role": role}, "sites": ["aniworld"],
+        }))
+    };
+    let first = Mock::given(path("/api/v1/status"))
+        .respond_with(status("user"))
+        .mount_as_scoped(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/requests"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/queue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"queued": 3})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let open = || async {
+        Core::open(Paths::under(dir.path()).unwrap(), CoreOptions::default())
+            .await
+            .unwrap()
+    };
+    let core = open().await;
+    let account = core
+        .connect_kura(&server.uri(), &SecretString::from(" kura_key "))
+        .await
+        .unwrap();
+    assert!(!account.admin);
+    let config = std::fs::read_to_string(core.paths().config_file()).unwrap();
+    assert!(!config.contains("kura_key"), "the key is no setting");
+
+    // The next start knows the account without asking.
+    let core = open().await;
+    assert_eq!(core.auth_status().kura, Some(account));
+    let order = KuraOrder {
+        site: KuraSite::aniworld(),
+        slug: "show".into(),
+        pick: KuraPick {
+            all: true,
+            ..KuraPick::default()
+        },
+        language: None,
+    };
+    assert_eq!(
+        core.kura_order(&order).await.unwrap(),
+        KuraOrdered::Requested
+    );
+
+    // Made an admin meanwhile: downloads start without a request.
+    drop(first);
+    Mock::given(path("/api/v1/status"))
+        .respond_with(status("admin"))
+        .mount(&server)
+        .await;
+    core.kura_sites().await.unwrap();
+    assert_eq!(
+        core.kura_order(&order).await.unwrap(),
+        KuraOrdered::Queued(3)
+    );
+
+    core.disconnect_kura().await.unwrap();
+    assert_eq!(open().await.auth_status().kura, None);
+    assert!(matches!(
+        core.kura_queue().await,
+        Err(CoreError::NotLoggedIn(Service::Kura))
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_kura_key_is_not_kept() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/v1/status"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(Paths::under(dir.path()).unwrap(), CoreOptions::default())
+        .await
+        .unwrap();
+    let result = core
+        .connect_kura(&server.uri(), &SecretString::from("wrong"))
+        .await;
+    assert!(result.is_err());
+    assert!(core.auth_status().kura.is_none());
+    assert!(core.config().kura.url.is_none());
 }

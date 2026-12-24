@@ -474,6 +474,30 @@ pub fn pick<'a, M: Clone + 'a>(
         .menu_style(theme::pick_menu)
 }
 
+/// A setting that is on or off: what it does on the left, the switch at the right edge.
+/// Clicking the text switches as well.
+pub fn setting<'a, M: Clone + 'a>(
+    name: &'a str,
+    hint: Option<&'a str>,
+    value: bool,
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
+    let words = column![text(name).size(theme::T_BODY)]
+        .push(hint.map(muted))
+        .spacing(2)
+        .width(Fill);
+    row![
+        mouse_area(words).on_press(on_toggle(!value)),
+        toggler(value)
+            .size(18)
+            .style(theme::toggle)
+            .on_toggle(on_toggle),
+    ]
+    .spacing(S4)
+    .align_y(Center)
+    .into()
+}
+
 /// Schalter mit Beschriftung.
 pub fn toggle<'a, M: 'a>(
     name: &'a str,
@@ -576,6 +600,8 @@ pub fn with_progress<'a, M: 'a>(
 
 /// Scroll area of a page whose titles open a detail page.
 pub const PAGE_SCROLL: &str = "page";
+/// The search field for titles on Kura.
+pub const KURA_SEARCH: &str = "kura-search";
 /// Scroll area of the detail page.
 pub const DETAIL_SCROLL: &str = "detail";
 
@@ -748,6 +774,31 @@ pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
         .width(Fill)
         .style(theme::surface)
         .into()
+}
+
+/// Inset of a clickable cover card, so its hover surface has an edge.
+pub const CARD_INSET: f32 = S2;
+
+/// How many cards with a cover of this width fit next to each other.
+pub fn card_columns(available: f32, cover: f32) -> usize {
+    let card = cover + 2.0 * CARD_INSET;
+    (((available + S1) / (card + S1)).floor() as usize).max(1)
+}
+
+/// Rows of cover cards.
+pub fn card_grid<'a, M: 'a>(
+    available: f32,
+    cover: f32,
+    cards: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    let columns = card_columns(available, cover);
+    let mut lines = Column::new().spacing(S2);
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let line = cards.by_ref().take(columns);
+        lines = lines.push(row(line).spacing(S1));
+    }
+    lines.into()
 }
 
 /// Zeilen mit Haarlinien dazwischen.

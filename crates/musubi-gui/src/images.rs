@@ -15,6 +15,8 @@ pub enum ImageKey {
     Poster(String),
     Backdrop(String),
     Cover(String),
+    /// A cover from one of Kura's sites, by the address Kura names.
+    Kura(String),
 }
 
 pub struct ImageCache {
@@ -53,6 +55,7 @@ async fn fetch(core: &Core, key: &ImageKey) -> Result<(PathBuf, Handle), String>
         ImageKey::Poster(id) => core.poster(id).await,
         ImageKey::Backdrop(id) => core.backdrop(id).await,
         ImageKey::Cover(url) => core.cover(url).await,
+        ImageKey::Kura(url) => core.kura_cover(url).await,
     }
     .map_err(|e| e.to_string())?;
     let handle = read_cached(&path).await?;

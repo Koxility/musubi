@@ -38,6 +38,9 @@ pub const WATCH: Color = Color::from_rgb8(0xf2, 0x5f, 0x7a);
 /// "Track": lists, status and sync with AniList. A cyan teal, apart from the green `OK`.
 pub const TRACK: Color = Color::from_rgb8(0x38, 0xc6, 0xd0);
 
+/// What comes from the user's Kura server, in Kura's own accent. Used like the cords.
+pub const KURA: Color = Color::from_rgb8(0x8b, 0x7c, 0xff);
+
 const REPEAT: Color = Color::from_rgb8(0xa4, 0x8c, 0xf2);
 const PLANNED: Color = Color::from_rgb8(0x8a, 0x94, 0xa6);
 
