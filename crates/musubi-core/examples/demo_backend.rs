@@ -700,6 +700,17 @@ async fn github() -> MockServer {
         })))
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"tag_name": "v99.0.0", "body": "### Added\n\n- **From the future.** Not shown."},
+            {"tag_name": concat!("v", env!("CARGO_PKG_VERSION")), "body":
+                "### Added\n\n- **Demo notes.** The text of the release on GitHub, in full. \
+                 With *emphasis*, `code` and [links](https://example.org) as plain words.\n\n\
+                 ### Fixed\n\n- **A second section.** Every entry has a title and a text."},
+        ])))
+        .mount(&server)
+        .await;
     server
 }
 

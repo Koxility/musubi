@@ -1,17 +1,14 @@
-//! What is new after an update, in a dialog that shows once per version. The text is the
-//! changelog itself, built into the program.
+//! What is new after an update, in a dialog that shows once per version. The text comes from
+//! the release notes on GitHub.
 
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Element, Fill, Length, Task};
-use musubi_core::Version;
+use musubi_core::{ReleaseNotes, Version};
 
 use crate::app::{App, Message};
 use crate::{theme, ui};
 
-const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
 const RELEASES: &str = "https://github.com/Koxility/musubi/releases";
-/// The changelog explains at length; two sentences do for the dialog.
-const SENTENCES: usize = 2;
 /// Height of the list, so that the buttons below it are always in view.
 const LIST_HEIGHT: f32 = 460.0;
 
@@ -41,7 +38,13 @@ pub struct State {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    /// Asks for the notes of this version, from the button in Settings.
     Open,
+    Loaded {
+        /// The user asked and waits for an answer, also for a bad one.
+        asked: bool,
+        notes: Result<Vec<ReleaseNotes>, String>,
+    },
     Close,
     ReleaseNotes,
 }
@@ -72,15 +75,6 @@ fn plain(markdown: &str) -> String {
     plain
 }
 
-/// The first sentences of a text. A period only ends one before a space and a capital, so
-/// versions and abbreviations stay whole.
-fn beginning(text: &str, sentences: usize) -> &str {
-    text.match_indices(". ")
-        .filter(|(at, _)| text[at + 2..].starts_with(char::is_uppercase))
-        .nth(sentences - 1)
-        .map_or(text, |(at, _)| &text[..=at])
-}
-
 fn item(line: &str) -> Item {
     let (title, rest) = line
         .strip_prefix("**")
@@ -90,67 +84,62 @@ fn item(line: &str) -> Item {
     let rest = plain(rest);
     Item {
         title: title.trim_end_matches('.').to_owned(),
-        text: beginning(rest.trim_start_matches([',', ' ']), SENTENCES).to_owned(),
+        text: rest.trim_start_matches([',', ' ']).to_owned(),
     }
 }
 
-/// The releases of a changelog in its order, which is newest first.
-fn releases(changelog: &str) -> Vec<Release> {
-    let mut releases: Vec<Release> = vec![];
-    let mut inside = false;
-    for line in changelog.lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            let version = heading
-                .strip_prefix('[')
-                .and_then(|h| h.split_once(']'))
-                .and_then(|(version, _)| Version::parse(version));
-            // "Unreleased" has no version, and what stands there is not in this build's name.
-            inside = version.is_some();
-            releases.extend(version.map(|version| Release {
-                version,
-                sections: vec![],
-            }));
-        } else if !inside {
-            continue;
-        } else if let (Some(title), Some(release)) =
-            (line.strip_prefix("### "), releases.last_mut())
-        {
-            release.sections.push(Section {
-                title: title.to_owned(),
+/// Reads the notes of a release: headings, list items, and plain paragraphs as items
+/// without a title. `None` if they say nothing.
+fn release(notes: &ReleaseNotes) -> Option<Release> {
+    let mut sections: Vec<Section> = vec![];
+    for line in notes.text.lines().map(str::trim_end) {
+        let heading = line.trim_start_matches('#');
+        if heading.len() < line.len() {
+            sections.push(Section {
+                title: plain(heading.trim()),
                 items: vec![],
             });
-        } else if let (Some(line), Some(section)) = (
-            line.strip_prefix("- "),
-            releases.last_mut().and_then(|r| r.sections.last_mut()),
-        ) {
-            section.items.push(item(line));
+        } else if !line.trim().is_empty() {
+            if sections.is_empty() {
+                sections.push(Section {
+                    title: String::new(),
+                    items: vec![],
+                });
+            }
+            let text = line.trim_start();
+            let text = ["- ", "* "]
+                .iter()
+                .find_map(|bullet| text.strip_prefix(bullet))
+                .unwrap_or(text);
+            if let Some(section) = sections.last_mut() {
+                section.items.push(item(text));
+            }
         }
     }
-    releases
+    sections.retain(|section| !section.items.is_empty());
+    (!sections.is_empty()).then_some(Release {
+        version: notes.version,
+        sections,
+    })
 }
 
-/// What to show to someone who last used `seen`. Without it they come from a version that
-/// did not keep note yet, and get the current one only.
-fn missed(all: Vec<Release>, seen: Option<Version>, current: Version) -> Vec<Release> {
-    all.into_iter()
-        .filter(|release| match seen {
-            Some(seen) => release.version > seen && release.version <= current,
-            None => release.version == current,
-        })
-        .collect()
-}
-
-impl State {
-    /// `new_here` is someone who has not set Musubi up yet: nothing is new to them.
-    pub fn after_start(seen: Option<&str>, new_here: bool) -> Self {
-        if new_here {
-            return Self::default();
-        }
-        let seen = seen.and_then(Version::parse);
-        Self {
-            releases: missed(releases(CHANGELOG), seen, Version::current()),
-        }
+/// Asks for the news after a start with a version the user has not seen yet. `new_here` is
+/// someone who has not set Musubi up yet: nothing is new to them.
+pub fn check(app: &App, new_here: bool) -> Task<Message> {
+    let seen = app.config.ui.last_seen_version.as_deref();
+    let seen = seen.and_then(Version::parse);
+    if new_here || seen == Some(Version::current()) {
+        return Task::none();
     }
+    fetch(app, seen, false)
+}
+
+fn fetch(app: &App, since: Option<Version>, asked: bool) -> Task<Message> {
+    let core = app.core.clone();
+    ui::perform(
+        async move { core.release_notes(since).await },
+        move |notes| Message::WhatsNew(Msg::Loaded { asked, notes }),
+    )
 }
 
 /// Notes the running version as seen, if that is not so yet.
@@ -173,9 +162,20 @@ pub fn close(app: &mut App) -> bool {
 
 pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
-        Msg::Open => {
-            app.whats_new.releases = missed(releases(CHANGELOG), None, Version::current());
-        }
+        Msg::Open => return fetch(app, None, true),
+        Msg::Loaded { asked, notes } => match notes {
+            Ok(notes) => {
+                app.whats_new.releases = notes.iter().filter_map(release).collect();
+                if asked && app.whats_new.releases.is_empty() {
+                    app.toast("GitHub has no release notes for this version yet.", false);
+                }
+            }
+            Err(error) if asked => {
+                app.toast(format!("Could not load the release notes: {error}"), false);
+            }
+            // Being offline is no reason for a message; the next start asks again.
+            Err(error) => tracing::debug!(%error, "no release notes loaded"),
+        },
         Msg::Close => {
             close(app);
         }
@@ -199,7 +199,7 @@ fn entry(item: &Item) -> Element<'_, Msg> {
     column![title, body].spacing(theme::S1).into()
 }
 
-/// The heading of a section in words that need no knowledge of changelogs.
+/// The heading of a section in words that need no knowledge of release notes.
 fn heading(title: &str) -> &str {
     match title {
         "Added" => "New",
@@ -216,7 +216,7 @@ pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
         let name = several.then(|| ui::heading(format!("Musubi {}", release.version)));
         let sections = release.sections.iter().map(|section| {
             column![
-                ui::label(heading(&section.title)),
+                (!section.title.is_empty()).then(|| ui::label(heading(&section.title))),
                 column(section.items.iter().map(entry)).spacing(theme::S3),
             ]
             .spacing(theme::S2)
@@ -254,69 +254,47 @@ pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "# Changelog\n\nWords.\n\n## [Unreleased]\n\n### Added\n\n- Later.\n\n\
-        ## [0.8.0] - 2027-01-02\n\n### Added\n\n\
-        - **Media keys.** They *work*. See [the docs](https://example.org). Third one.\n\
-        - A plain line with `code`.\n\n### Fixed\n\n- **A click goes up**, as it was meant to.\n\n\
-        ## [0.7.0] - 2026-12-23\n\n### Added\n\n- **Skipping.** Needs Jellyfin 10.10 or newer.\n\n\
-        [0.8.0]: https://example.org\n";
-
-    fn version(text: &str) -> Version {
-        Version::parse(text).unwrap()
-    }
-
-    fn versions(seen: Option<&str>, current: &str) -> Vec<String> {
-        missed(releases(SAMPLE), seen.map(version), version(current))
-            .iter()
-            .map(|r| r.version.to_string())
-            .collect()
+    fn notes(text: &str) -> ReleaseNotes {
+        ReleaseNotes {
+            version: Version::current(),
+            text: text.to_owned(),
+        }
     }
 
     #[test]
-    fn the_changelog_becomes_short_entries() {
-        let all = releases(SAMPLE);
-        assert_eq!(all.len(), 2, "unreleased changes are left out");
-        let titles: Vec<&str> = all[0].sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Added", "Fixed"]);
+    fn release_notes_become_sections_with_entries() {
+        let parsed = release(&notes(
+            "A word first.\r\n\r\n### Added\r\n\r\n\
+             - **Media keys.** They *work*. See [the docs](https://example.org). Third one.\r\n\
+             - A plain line with `code`.\n\n### Fixed\n\n* **A click goes up**, as it was meant to.\n\
+             \n### Empty\n",
+        ))
+        .unwrap();
         let entry = |title: &str, text: &str| Item {
             title: title.into(),
             text: text.into(),
         };
+        let section = |title: &str, items| Section {
+            title: title.into(),
+            items,
+        };
         assert_eq!(
-            all[0].sections[0].items,
+            parsed.sections,
             [
-                entry("Media keys", "They work. See the docs."),
-                entry("", "A plain line with code."),
+                section("", vec![entry("", "A word first.")]),
+                section(
+                    "Added",
+                    vec![
+                        entry("Media keys", "They work. See the docs. Third one."),
+                        entry("", "A plain line with code."),
+                    ]
+                ),
+                section(
+                    "Fixed",
+                    vec![entry("A click goes up", "as it was meant to.")]
+                ),
             ]
         );
-        assert_eq!(
-            all[0].sections[1].items,
-            [entry("A click goes up", "as it was meant to.")]
-        );
-        assert_eq!(
-            all[1].sections[0].items[0].text,
-            "Needs Jellyfin 10.10 or newer."
-        );
-    }
-
-    #[test]
-    fn everything_since_the_last_version_shows_once() {
-        assert_eq!(versions(Some("0.7.0"), "0.8.0"), ["0.8.0"]);
-        assert_eq!(versions(Some("0.6.0"), "0.8.0"), ["0.8.0", "0.7.0"]);
-        assert!(versions(Some("0.8.0"), "0.8.0").is_empty());
-        assert_eq!(versions(None, "0.7.0"), ["0.7.0"], "from an old version");
-        assert!(State::after_start(None, true).releases.is_empty());
-    }
-
-    #[test]
-    fn this_version_has_something_to_say() {
-        let state = State::after_start(None, false);
-        assert_eq!(state.releases.len(), 1, "CHANGELOG.md lacks this version");
-        let sections = &state.releases[0].sections;
-        assert!(!sections.is_empty());
-        for item in sections.iter().flat_map(|s| &s.items) {
-            assert!(!item.title.is_empty() || !item.text.is_empty());
-            assert!(!item.text.contains("**"), "{}", item.text);
-        }
+        assert_eq!(release(&notes("\n### Added\n")), None);
     }
 }

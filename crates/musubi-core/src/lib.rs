@@ -32,7 +32,7 @@ pub use library::{EpisodeRow, HomeShelves, LibraryRow};
 pub use mapping_ops::{MatchOutcome, Sequel};
 pub use sync::{SyncDecision, SyncDirection, SyncRow};
 pub use sync_ops::SyncReport;
-pub use updates::{InstallKind, Update, UpdateOutcome, Version};
+pub use updates::{InstallKind, ReleaseNotes, Update, UpdateOutcome, Version};
 
 pub use musubi_anilist::oauth;
 pub use musubi_domain as domain;

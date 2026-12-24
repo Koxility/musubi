@@ -2443,3 +2443,36 @@ async fn without_the_server_downloads_play_and_progress_waits_for_it() {
     assert_eq!(sent.last().unwrap()["Played"], true);
     assert_eq!(core.send_offline_progress().await.unwrap(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn release_notes_reach_from_the_last_seen_version_to_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let github = MockServer::start().await;
+    let current = Version::current().to_string();
+    Mock::given(method("GET"))
+        .and(path("/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"tag_name": "v0.1.0", "body": "old"},
+            {"tag_name": "v99.0.0", "body": "future"},
+            {"tag_name": format!("v{current}"), "body": "now"},
+            {"tag_name": "v0.2.0", "body": null},
+            {"tag_name": "nightly", "body": "no version"},
+        ])))
+        .mount(&github)
+        .await;
+    let core = update_core(dir.path(), &github, InstallKind::Other).await;
+
+    let texts = |notes: Vec<musubi_core::ReleaseNotes>| -> Vec<(String, String)> {
+        notes
+            .into_iter()
+            .map(|n| (n.version.to_string(), n.text))
+            .collect()
+    };
+    let now = (current, "now".to_owned());
+    let since = Version::parse("0.1.0");
+    assert_eq!(
+        texts(core.release_notes(since).await.unwrap()),
+        [now.clone(), ("0.2.0".to_owned(), String::new())]
+    );
+    assert_eq!(texts(core.release_notes(None).await.unwrap()), [now]);
+}

@@ -6,6 +6,7 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- **What's new comes from GitHub.** The window after an update shows the notes of the release on GitHub in full, instead of a shortened text built into the program.
 - **No scrollbar under the rows on Home.** The arrows, dragging and the mouse wheel still move them.
 
 ### Fixed
