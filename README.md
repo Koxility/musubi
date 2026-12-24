@@ -24,13 +24,16 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 - A home screen with what to continue, what is next up and what was added recently.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
+- Preview pictures while you seek, if your server has them.
+- Media keys and your desktop's media controls work, and the screen stays on while a video plays.
 - A button to skip intros, recaps and credits, or skipping them automatically.
 
 **Track** — everything around AniList, marked teal.
 
 - Finished episodes update your AniList automatically. Changes made offline are queued and sent later.
 - Airing titles with a countdown to the next episode, and a `+1` button while an episode that has aired is still open.
-- A desktop notification when a new episode of a title you watch has aired.
+- After the last episode, Musubi asks for your score and shows the sequel, if there is one.
+- A desktop notification when a new episode of a title you watch has aired, and another one when it is on your server.
 - Full list editing for anime and manga: status, progress, score, notes, dates, rewatches and custom lists.
 - A profile page with your statistics: time watched, scores, genres, formats and release years.
 
@@ -187,6 +190,16 @@ The times come from your Jellyfin server: version 10.10 or newer, with a plugin 
 
 When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* in *Settings* switches this off. If neither source has times, no button appears.
 
+### Preview pictures
+
+Point at the seek bar or drag it to see the scene at that place. The pictures come from Jellyfin 10.9 or newer: switch on *Trickplay image extraction* in the settings of the library on your server. Without them the seek bar works as usual.
+
+### Running in the background
+
+Closing the window leaves Musubi in the tray, where it goes on with downloads and tells you about new episodes. Click the icon for the window, or right-click it to quit. Starting Musubi a second time brings back the window as well. Without a tray, closing the window ends Musubi. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) for tray icons.
+
+Under *Settings → Sync and player* you can switch this off, or let Musubi start with your computer.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -203,11 +216,14 @@ When the server has no times for what you play, Musubi asks [TheIntroDB](https:/
 | `Ctrl+J` / `Ctrl+K` | Cycle subtitles / audio track |
 | `F1` | Show all shortcuts |
 
+The media keys of your keyboard or headphones work too, and your desktop's media controls show what plays with its cover.
+
 ### Command line
 
 | Command | Purpose |
 |---|---|
-| `musubi` | Start the app |
+| `musubi` | Start the app, or show the window of the running one |
+| `musubi gui --hidden` | Start in the tray, without a window |
 | `musubi sync --dry-run` | Show what a sync would change |
 | `musubi sync` | Sync without opening the window |
 | `musubi login jellyfin` | Log in to Jellyfin; `--api-key` uses an API key instead of the password |
@@ -232,6 +248,7 @@ loopback_port = 47823       # only used with your own client
 [sync]
 auto_sync = true
 watched_threshold = 0.85    # an episode counts as watched at 85 %
+ask_for_score = true        # after the last episode of a title without a score
 
 [player]
 autoplay_next = true
@@ -242,9 +259,13 @@ skip_times_online = true    # ask TheIntroDB when Jellyfin has no times
 
 [notifications]
 new_episodes = true         # tell me when an episode I am waiting for has aired
+on_server = true            # and when it is on my Jellyfin server
 
 [secrets]
 backend = "file"            # or "secret-service" for KWallet / GNOME Keyring
+
+[ui]
+keep_running = true         # closing the window leaves Musubi in the tray
 
 [ui.library]
 mode = "grid"               # or "list"

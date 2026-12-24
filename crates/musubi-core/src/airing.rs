@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use musubi_domain::{ListEntry, MediaKind, airing_entries};
 
+use crate::desktop::notify;
 use crate::inner::{Inner, now};
-use crate::{Core, CoreEvent, Result};
+use crate::{Core, Result};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Episodes that aired while Musubi was closed are still announced for a day.
@@ -68,44 +69,9 @@ async fn take_due(inner: &Inner, entries: &[ListEntry]) -> Result<Vec<Aired>> {
     Ok(aired)
 }
 
-async fn send(bus: &zbus::Connection, title: &str, body: &str) -> zbus::Result<()> {
-    let actions: [&str; 0] = [];
-    let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from("musubi"))]);
-    bus.call_method(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-        "Notify",
-        // Replaces no earlier notification (0) and stays as long as the desktop likes (-1).
-        &(
-            "Musubi",
-            0u32,
-            "musubi",
-            title,
-            body,
-            &actions[..],
-            hints,
-            -1i32,
-        ),
-    )
-    .await?;
-    Ok(())
-}
-
 async fn announce(inner: &Inner, aired: &[Aired]) {
-    let bus = zbus::Connection::session().await;
     for Aired { episode, title, .. } in aired {
-        let sent = match &bus {
-            Ok(bus) => send(bus, title, &format!("Episode {episode} has aired.")).await,
-            Err(error) => Err(error.clone()),
-        };
-        if let Err(error) = sent {
-            tracing::warn!(%error, "the desktop shows no notifications");
-            inner.emit(CoreEvent::Notice {
-                ok: true,
-                message: format!("Episode {episode} of {title} has aired"),
-            });
-        }
+        notify::announce(inner, title, &format!("Episode {episode} has aired.")).await;
     }
 }
 

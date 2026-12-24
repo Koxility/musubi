@@ -18,8 +18,8 @@ use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, home, library, logo, mapping, profile, settings, setup, sync, theme,
-    updates, video,
+    anilist, downloads, finished, home, library, logo, mapping, profile, settings, setup, sync,
+    theme, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -127,6 +127,9 @@ pub enum Message {
     Downloads(downloads::Msg),
     Setup(setup::Msg),
     Update(updates::Msg),
+    Finished(finished::Msg),
+    Window(window::Msg),
+    WhatsNew(whats_new::Msg),
     Video(video::Msg),
     Player(PlayerCommand),
 }
@@ -146,7 +149,11 @@ pub struct App {
     pub profile: profile::State,
     pub downloads: downloads::State,
     pub setup: Option<setup::State>,
+    /// The window, unless Musubi runs in the tray only.
+    pub window: Option<iced::window::Id>,
     pub updates: updates::State,
+    pub finished: finished::State,
+    pub whats_new: whats_new::State,
     pub video: video::State,
     video_link: Option<video::VideoLink>,
     pub now: i64,
@@ -250,7 +257,12 @@ fn unix_now() -> i64 {
 }
 
 impl App {
-    pub fn boot(core: Core, video: Option<video::VideoLink>) -> (Self, Task<Message>) {
+    /// Builds the app and opens its window, unless it starts `hidden` in the tray.
+    pub fn boot(
+        core: Core,
+        video: Option<video::VideoLink>,
+        hidden: bool,
+    ) -> (Self, Task<Message>) {
         let auth = core.auth_status();
         let config = core.config();
         let page = if auth.jellyfin_user.is_some() {
@@ -265,7 +277,12 @@ impl App {
             .then(|| setup::State::new(&config, &auth));
         let mut app = Self {
             page,
+            whats_new: whats_new::State::after_start(
+                config.ui.last_seen_version.as_deref(),
+                setup.is_some(),
+            ),
             setup,
+            window: None,
             video: video::State::default(),
             video_link: video.clone(),
             images: ImageCache::default(),
@@ -274,10 +291,11 @@ impl App {
             anilist: anilist::State::default(),
             mapping: mapping::State::default(),
             sync: sync::State::default(),
-            settings: settings::State::new(&config),
+            settings: settings::State::new(&config, core.autostart()),
             profile: profile::State::default(),
             downloads: downloads::State::default(),
             updates: updates::State::default(),
+            finished: finished::State::default(),
             now: unix_now(),
             nav_generation: 0,
             view_epoch: 0,
@@ -293,6 +311,10 @@ impl App {
             config,
             core,
         };
+        if app.setup.is_some() {
+            // The setup is news enough; the next update has something to compare with.
+            whats_new::note_version(&mut app);
+        }
         app.anilist.view = app.config.ui.anilist;
         app.library.view = app.config.ui.library;
         if video.is_none() {
@@ -308,6 +330,7 @@ impl App {
             app.load_everything(),
             library::load_cached(&app),
             updates::check(&app),
+            window::start(&mut app, hidden),
         ]);
         (app, task)
     }
@@ -320,6 +343,7 @@ impl App {
         Subscription::batch([
             Subscription::run_with(CoreHandle(self.core.clone()), core_events),
             keyboard::listen().filter_map(on_key),
+            window::subscription(),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             video::subscription(&self.video, self.video_link.as_ref()),
             if self.page == Page::Home && !self.video.is_active() {
@@ -411,6 +435,9 @@ impl App {
                 received,
                 total,
             } => downloads::progress(self, &item_id, received, total),
+            CoreEvent::Finished(entry) => return finished::ask(self, *entry),
+            CoreEvent::ShowWindow => return window::show(self),
+            CoreEvent::Quit => return window::quit(self),
             CoreEvent::MappingsChanged => return mapping::load(self),
             CoreEvent::MatchProgress { done, total } => self.mapping.set_progress(done, total),
             CoreEvent::Notice { ok, message } => {
@@ -469,9 +496,11 @@ impl App {
     fn on_escape(&mut self) -> Task<Message> {
         if self.help {
             self.help = false;
-        } else if self.updates.close_modal()
+        } else if whats_new::close(self)
+            || self.updates.close_modal()
             || self.anilist.close_modal()
             || self.mapping.close_modal()
+            || self.finished.close_modal()
         {
         } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
             return self.close_detail();
@@ -573,6 +602,9 @@ impl App {
             Message::Downloads(msg) => return downloads::update(self, msg),
             Message::Setup(msg) => return setup::update(self, msg),
             Message::Update(msg) => return updates::update(self, msg),
+            Message::Finished(msg) => return finished::update(self, msg),
+            Message::Window(msg) => return window::update(self, msg),
+            Message::WhatsNew(msg) => return whats_new::update(self, msg),
             Message::Video(msg) => return video::update(self, msg),
             Message::Player(command) => {
                 let core = self.core.clone();
@@ -897,6 +929,8 @@ impl App {
             .push(anilist::dialog(self))
             .push(mapping::dialog(self))
             .push(updates::dialog(self))
+            .push(finished::dialog(self))
+            .push(whats_new::dialog(self))
             .push(help)
             .push(self.setup.as_ref().map(|state| setup::dialog(self, state)))
             .push(self.toast_view())
@@ -932,7 +966,7 @@ mod tests {
         let core = Core::open(Paths::under(dir).unwrap(), CoreOptions::default())
             .await
             .unwrap();
-        App::boot(core, None).0
+        App::boot(core, None, false).0
     }
 
     #[tokio::test]
@@ -946,7 +980,7 @@ mod tests {
         assert!(!app.rail.value());
         assert!(app.animating());
         assert!(app.core.config().ui.sidebar_collapsed);
-        let again = App::boot(app.core.clone(), None).0;
+        let again = App::boot(app.core.clone(), None, false).0;
         assert!(!again.rail.value());
         assert!(!again.rail.is_animating(again.frame));
     }
@@ -1038,6 +1072,39 @@ mod tests {
         assert!(before.is_some());
         let _ = app.update(Message::Navigate(Page::Settings));
         assert_ne!(scroll_depth(&app), before);
+    }
+
+    #[tokio::test]
+    async fn an_update_shows_what_is_new_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = app(dir.path()).await;
+        assert!(first.setup.is_some());
+        let core = first.core;
+        let start = || App::boot(core.clone(), None, false).0;
+        core.update_config(|c| c.ui.setup_completed = true).unwrap();
+        assert!(!whats_new::close(&mut start()), "a new installation");
+
+        core.update_config(|c| c.ui.last_seen_version = None)
+            .unwrap();
+        let mut updated = start();
+        assert!(whats_new::dialog(&updated).is_some());
+        let _ = updated.update(Message::Escape);
+        assert!(whats_new::dialog(&updated).is_none());
+        assert!(whats_new::dialog(&start()).is_none(), "not a second time");
+    }
+
+    #[tokio::test]
+    async fn a_hidden_start_has_no_window_until_it_is_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(dir.path()).await.core;
+        let mut app = App::boot(core, None, true).0;
+        assert!(app.window.is_none());
+
+        let _ = app.update(Message::Core(CoreEvent::ShowWindow));
+        let window = app.window;
+        assert!(window.is_some());
+        let _ = app.update(Message::Core(CoreEvent::ShowWindow));
+        assert_eq!(app.window, window, "the open window is used again");
     }
 
     #[tokio::test]

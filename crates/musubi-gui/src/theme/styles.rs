@@ -427,6 +427,15 @@ pub fn skip_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Frame of the preview picture above the seek bar, dark until the picture is there.
+pub fn preview(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::BLACK.into()),
+        border: outlined(white(0.22), RADIUS),
+        ..container::Style::default()
+    }
+}
+
 /// Play button on a thumbnail.
 pub fn play_overlay(_: &Theme, status: button::Status) -> button::Style {
     inverted(status, PILL)

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use musubi_core::domain::{
-    EntryPatch, ItemKind, LibraryItem, ListStatus, Mapping, MappingSource, MediaKind, Segment,
-    SegmentKind, resolve_episode,
+    EntryPatch, ItemKind, LibraryItem, ListEntry, ListStatus, Mapping, MappingSource, MediaKind,
+    Previews, Segment, SegmentKind, resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -207,6 +207,10 @@ impl PlayerSession for ScriptedSession {
         Ok(())
     }
 
+    async fn set_previews(&self, _index: usize, _: Previews) -> Result<(), PlayerError> {
+        Ok(())
+    }
+
     async fn command(&self, command: PlayerCommand) -> Result<(), PlayerError> {
         let script = match command {
             PlayerCommand::TogglePause => {
@@ -348,6 +352,9 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         state.position
     );
     assert_eq!(state.item_id, "e1");
+    assert_eq!((state.library_id, state.name), ("s1".into(), "Show".into()));
+    assert!(state.episode.is_some_and(|e| e.starts_with("S1:E1")));
+    assert!(!state.has_previous);
 
     {
         let opened = player.opened.lock().unwrap();
@@ -421,6 +428,126 @@ async fn playback_reports_to_jellyfin_and_syncs_to_anilist() {
         (900, 1),
         "placeholder must be replaced"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_episodes_on_the_server_are_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    // What the server has, newest first: series, episode, watched.
+    let library = Arc::new(Mutex::new(vec![("s1", 1, false)]));
+    let shown = Arc::clone(&library);
+    Mock::given(method("GET"))
+        .and(path("/Items"))
+        .and(query_param("includeItemTypes", "Episode"))
+        .respond_with(move |_: &Request| {
+            let items: Vec<Value> = shown
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(series, number, played)| {
+                    let mut item = episode(&format!("{series}-{number}"), *number, *played, 0);
+                    item["SeriesId"] = json!(series);
+                    item
+                })
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({"Items": items}))
+        })
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([saved_entry(101, 1)])).await;
+    let core = core(dir.path(), &anilist).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.login_anilist_pin("anilist-token").await.unwrap();
+    core.refresh_list(MediaKind::Anime).await.unwrap();
+    core.map_manually(&series(), 101, false).await.unwrap();
+
+    assert!(core.new_arrivals().await.unwrap().is_empty(), "takes stock");
+    // Episode 4 is watched already and nobody watches the other series.
+    library.lock().unwrap().splice(
+        0..0,
+        [
+            ("other", 9, false),
+            ("s1", 4, true),
+            ("s1", 3, false),
+            ("s1", 2, false),
+        ],
+    );
+    let arrivals = core.new_arrivals().await.unwrap();
+    assert_eq!(arrivals.len(), 1, "{arrivals:?}");
+    assert_eq!(arrivals[0].series, "Show");
+    assert_eq!(
+        (arrivals[0].first.as_str(), arrivals[0].count),
+        ("S1:E2", 2)
+    );
+    assert!(core.new_arrivals().await.unwrap().is_empty(), "only once");
+
+    core.update_config(|c| c.notifications.on_server = false)
+        .unwrap();
+    library.lock().unwrap().insert(0, ("s1", 5, false));
+    assert!(core.new_arrivals().await.unwrap().is_empty());
+    core.update_config(|c| c.notifications.on_server = true)
+        .unwrap();
+    assert!(
+        core.new_arrivals().await.unwrap().is_empty(),
+        "starts afresh"
+    );
+}
+
+/// Watches the only episode of a one-episode work and returns the entry it completed, if the
+/// core says so.
+async fn finish_title(score: u32, ask: bool) -> Option<ListEntry> {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let mut entry = saved_entry(101, 0);
+    entry["media"]["episodes"] = json!(1);
+    entry["score"] = json!(score);
+    let anilist = mock_anilist(json!([entry])).await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir.path(), &anilist, Some(player.clone())).await;
+    core.update_config(|c| c.sync.ask_for_score = ask).unwrap();
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.login_anilist_pin("anilist-token").await.unwrap();
+    core.refresh_list(MediaKind::Anime).await.unwrap();
+    core.map_manually(&series(), 101, false).await.unwrap();
+    let mut events = core.subscribe();
+
+    core.play(&series(), None).await.unwrap();
+    wait_event(&mut events, |e| matches!(e, CoreEvent::Playback(_))).await;
+    for _ in 0..2 {
+        core.player_command(PlayerCommand::TogglePause)
+            .await
+            .unwrap();
+    }
+
+    let mut finished = None;
+    wait_event(&mut events, |e| {
+        if let CoreEvent::Finished(entry) = e {
+            finished = Some((**entry).clone());
+        }
+        matches!(e, CoreEvent::PlaybackEnded)
+    })
+    .await;
+    assert_eq!(core.entry_for(101).unwrap().progress, 1);
+    finished
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completing_a_title_asks_for_a_score_unless_it_has_one() {
+    let (unscored, scored, switched_off) = tokio::join!(
+        finish_title(0, true),
+        finish_title(80, true),
+        finish_title(0, false),
+    );
+    let entry = unscored.expect("the core reports the finished title");
+    assert_eq!(entry.media.id, 101);
+    assert_eq!(entry.status, ListStatus::Completed);
+    assert!(scored.is_none());
+    assert!(switched_off.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -128,6 +128,15 @@ fn outcome_of(seasons: &[SeasonInfo], mappings: &[Mapping]) -> MatchOutcome {
     }
 }
 
+/// What follows a finished title.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sequel {
+    pub media: Media,
+    /// The library title it belongs to, with the season if it is a single one.
+    pub library: Option<(LibraryItem, Option<u32>)>,
+    pub on_list: bool,
+}
+
 impl Core {
     /// The seasons of a title including specials (season 0). A movie counts as season 1 with
     /// one episode.
@@ -859,6 +868,24 @@ impl Core {
             return Ok(None);
         };
         Ok(Some((self.library_item(&id).await?, season)))
+    }
+
+    /// The direct sequel of an anime, if AniList knows one.
+    pub async fn sequel_of(&self, media_id: i64) -> Result<Option<Sequel>> {
+        let session = self.require_anilist()?;
+        let (_, relations) = session.client.relations(media_id).await?;
+        let Some(media) = relations
+            .into_iter()
+            .find(|r| r.relation == "SEQUEL" && r.media.kind == MediaKind::Anime)
+            .map(|r| r.media)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Sequel {
+            on_list: self.inner.entry_for(media.id).is_some(),
+            library: self.library_item_for(media.id).await?,
+            media,
+        }))
     }
 
     pub async fn mappings_for(&self, jellyfin_id: &str) -> Result<Vec<Mapping>> {

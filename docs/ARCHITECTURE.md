@@ -43,6 +43,7 @@ The GUI is pure Rust without system toolkits like GTK and looks the same on ever
 - Iced has no virtualized grids, so the library builds widgets for every title.
 - Iced keeps widget state such as scroll position as long as the same widget type sits at the same place in the tree. On every view change (page switch, detail page opened or closed), the nesting depth of the page alternates so that the new view starts fresh. The extra level is a `column`; a `container` would add none, because it passes its content's state through. Where the user comes back to a view, after closing a detail page or the player, the app scrolls it back: scroll areas with an ID report their position, and `App::restore_scroll` applies it to the new widgets. `keyed_column` is not an option here: in Iced 0.14 it diffs equally long child lists without a type check and panics when the page type changes.
 - Dialogs and the toast are layers in a stack in `App::view` that is always there. Wrapping the page only while a dialog is open would move it one level down and reset its state in the same way.
+- `whats_new.rs` shows the changelog of the versions since `ui.last_seen_version`. It reads `CHANGELOG.md`, which is built into the program, and takes the bold title and the first two sentences of each entry, so those have to stand on their own.
 - Motion runs on one frame clock: `Message::Frame` from `window::frames()`, subscribed only while something moves (`App::animating`: the sidebar, a gliding shelf, a cover or a page fading in). Every animated value is read at `App::frame`. Whoever starts a motion sets `frame` to now. The page fade is a veil over the page that is always in the tree; inserting it only while fading would reset the page's widget state.
 - Shelves on Home are dragged through raw pointer events (`home::subscription`), because the cards are buttons and capture the press before a wrapping widget sees it. A press that became a drag suppresses the click that ends it.
 
@@ -76,6 +77,19 @@ About a dozen operations do not justify a code generation step with a checked-in
 3. Progress goes to Jellyfin every 10 s and on pause and seek. The next episode is queued while the current one plays, so next and previous work.
 4. Once the watched threshold (85 % by default) is reached, or at the end of the file, the sync rules apply.
 5. Once an item starts, the core asks Jellyfin for its media segments (`GET /MediaSegments/{id}`) in the background and hands intro, recap and credits to the player with `PlayerSession::set_segments`. If Jellyfin has none and `skip_times_online` is on, `skip_times.rs` asks TheIntroDB by the title's TheTVDB, TMDB or IMDb ID. Its terms allow clients to keep answers for a session only, so they stay in memory and must not go into the database. `musubi-domain::segment` decides where a skip leads. Leaving the credits for the next episode reports the current one as played to the end, whatever the watched threshold says.
+6. The same way the core asks whether the item has trickplay images and hands their layout to the player with `PlayerSession::set_previews`. `Previews::tile_at` in the domain crate finds the sheet and the place on it. The player fetches a sheet through `Core::preview_sheet` when the pointer first needs it and forgets the sheets with the item.
+
+### Desktop
+
+`musubi-core/src/desktop/` holds what talks to the desktop over D-Bus. `Core::join_desktop` starts it for a running window; commands such as `musubi sync` stay off the bus. Each part listens to `CoreEvent`s, and gives up quietly when the desktop lacks the service.
+
+- `mpris.rs` offers media controls while something plays. The cover is a file from the image cache, because the server's address would carry the login token. Between the position reports it counts on by itself, and announces a jump only when a report is off by more than two seconds.
+- `inhibit.rs` asks the screen saver service to keep the screen on while a video plays and not while it is paused.
+- `instance.rs` keeps Musubi to one copy per session through a name on the bus. It is claimed before the database opens. A second start asks the first to show its window and ends. If the first copy's program file was replaced by an update, it quits instead and the new version takes over. Debug builds use another name, so they run next to an installed copy.
+- `tray.rs` shows the icon and knows whether a panel displays it. `Core::stays_in_background` decides what closing the window means: it only stays if there is a tray, the setting is on and no update waits for a restart.
+- `autostart.rs` writes an entry to the user's autostart folder. The file is the setting; the config has no copy of it.
+
+The GUI is an Iced daemon, which goes on without a window. `window.rs` really closes the window and opens a new one later, because Wayland has no hidden windows. The app state stays, and `restore_scroll` puts the new widgets where the old ones were.
 
 ### Matching
 
@@ -137,6 +151,8 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 ### New episodes
 
 `airing.rs` checks the local anime list every minute; `next_airing` already holds the times, so waiting costs no requests. An episode counts as due when its time has come within the last 24 hours, it is not watched yet and it was not announced before (`anilist.announced` in the cache table). The list from before the first reload and the one from the last round are checked too, because AniList moves on to the following episode the moment one airs. The notification goes straight to `org.freedesktop.Notifications` with zbus; without such a service it becomes a message inside the window. Only the GUI starts the check, never the command line.
+
+`arrivals.rs` does the same for the user's own server: every 15 minutes it fetches the newest 100 episodes and compares them with those it has seen (`library.arrivals`). Episodes are told apart by series, season and number, because a replaced file gets a new ID. Only unwatched episodes of a title on the watching list are announced, one notification per series; the first run only takes stock.
 
 ### Downloads
 

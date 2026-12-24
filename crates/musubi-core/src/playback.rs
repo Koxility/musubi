@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use musubi_domain::{Download, ItemKind, LibraryItem};
+use musubi_domain::{Download, ItemKind, LibraryItem, Previews};
 use musubi_jellyfin::{PlaybackTarget, ProgressReport};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerCommand, PlayerEvent, SessionHandle, SubtitleTrack,
@@ -27,6 +27,8 @@ struct QueueEntry {
     season: u32,
     number: u32,
     title: String,
+    /// The episode alone, such as `S1:E3 · Name`; missing for a movie.
+    episode: Option<String>,
     runtime_secs: Option<u64>,
     resume_secs: Option<f64>,
     /// The downloaded file, if there is one; it plays instead of the stream.
@@ -234,6 +236,7 @@ impl Run {
         }
         self.current = Some(current);
         self.look_up_segments(index);
+        self.look_up_previews(index);
         if let Err(error) = self.append_next(index).await {
             tracing::warn!(%error, "could not queue the next episode");
         }
@@ -277,15 +280,40 @@ impl Run {
         });
     }
 
+    /// Tells the player in the background whether there are pictures for the seek bar. The
+    /// pictures themselves are fetched when the seek bar needs them.
+    fn look_up_previews(&self, index: usize) {
+        let JellyfinSession {
+            client, user_id, ..
+        } = self.jellyfin.clone();
+        let session = self.session.clone();
+        let id = self.queue[index].id.clone();
+        tokio::spawn(async move {
+            match client.previews(&user_id, &id).await {
+                Ok(Some(previews)) => {
+                    if let Err(error) = session.set_previews(index, previews).await {
+                        tracing::debug!(%error, "playback ended before its previews arrived");
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => tracing::debug!(%error, "no previews for the seek bar"),
+            }
+        });
+    }
+
     fn publish(&self) {
         let Some(current) = &self.current else { return };
         let entry = &self.queue[current.index];
         self.core.inner.emit(CoreEvent::Playback(PlaybackState {
             item_id: entry.id.clone(),
-            title: entry.title.clone(),
+            library_id: self.item.id.clone(),
+            name: self.item.name.clone(),
+            episode: entry.episode.clone(),
             position: current.position,
             duration: current.duration,
             paused: current.paused,
+            has_next: current.index + 1 < self.queue.len(),
+            has_previous: current.index > 0,
         }));
     }
 
@@ -472,6 +500,7 @@ impl Core {
                 season: 1,
                 number: 1,
                 title: item.name.clone(),
+                episode: None,
                 runtime_secs: item.runtime_secs,
                 resume_secs: (!played && position > 0).then_some(position as f64),
                 local: local.remove(&item.id),
@@ -517,11 +546,18 @@ impl Core {
                     "{} S{:02}E{:02} - {}",
                     item.name, e.season_number, e.number, e.name
                 ),
+                episode: Some(format!("S{}:E{} · {}", e.season_number, e.number, e.name)),
                 runtime_secs: e.runtime_secs,
                 resume_secs: (!e.played && e.position_secs > 0).then_some(e.position_secs as f64),
                 local: local.remove(&e.id),
             })
             .collect())
+    }
+
+    /// One sheet of preview pictures for the seek bar, as an image file.
+    pub async fn preview_sheet(&self, previews: &Previews, sheet: u32) -> Result<Vec<u8>> {
+        let jellyfin = self.require_jellyfin()?;
+        Ok(jellyfin.client.preview_sheet(previews, sheet).await?)
     }
 
     /// Steuert die laufende Wiedergabe.

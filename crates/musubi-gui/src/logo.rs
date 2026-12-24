@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use iced::Element;
 use iced::widget::svg;
 use iced::window;
+use musubi_core::TrayIcon;
 use resvg::{tiny_skia, usvg};
 
 const SVG: &[u8] = include_bytes!("../../../packaging/musubi.svg");
@@ -39,6 +40,14 @@ fn rasterize(size: u32) -> Option<Vec<u8>> {
             })
             .collect(),
     )
+}
+
+/// The same picture for the tray.
+pub fn tray_icon() -> Option<TrayIcon> {
+    Some(TrayIcon {
+        size: ICON_SIZE,
+        rgba: rasterize(ICON_SIZE)?,
+    })
 }
 
 /// The window icon. Without one the app starts all the same.

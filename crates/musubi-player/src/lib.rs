@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use musubi_domain::Segment;
+use musubi_domain::{Previews, Segment};
 use secrecy::SecretString;
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -48,6 +48,8 @@ pub struct OpenRequest {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayerCommand {
     TogglePause,
+    /// Pauses or goes on, whatever the state was. Does nothing if it is already so.
+    SetPaused(bool),
     SeekRelative(f64),
     SeekAbsolute(f64),
     CycleSubtitle,
@@ -93,6 +95,8 @@ pub trait PlayerSession: Send + Sync {
     /// Tells the player which parts of item `index` can be skipped. They arrive after the
     /// item started, so that looking them up never delays playback.
     async fn set_segments(&self, index: usize, segments: Vec<Segment>) -> Result<()>;
+    /// Tells the player that item `index` has preview pictures for its seek bar.
+    async fn set_previews(&self, index: usize, previews: Previews) -> Result<()>;
     async fn command(&self, command: PlayerCommand) -> Result<()>;
 }
 

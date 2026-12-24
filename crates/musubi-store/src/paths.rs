@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use directories::{ProjectDirs, UserDirs};
+use directories::{BaseDirs, ProjectDirs, UserDirs};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -13,12 +13,16 @@ pub struct Paths {
     pub state_dir: PathBuf,
     /// Default folder for offline downloads. Created only when the first download starts.
     pub downloads_dir: PathBuf,
+    /// Where the desktop looks for programs to start at login.
+    pub autostart_dir: PathBuf,
 }
 
 impl Paths {
     /// Ermittelt die Standardpfade anhand der XDG-Variablen.
     pub fn resolve() -> std::io::Result<Self> {
         let dirs = ProjectDirs::from("", "", "musubi")
+            .ok_or_else(|| std::io::Error::other("could not determine the home directory"))?;
+        let base = BaseDirs::new()
             .ok_or_else(|| std::io::Error::other("could not determine the home directory"))?;
         let state_dir = dirs
             .state_dir()
@@ -35,6 +39,7 @@ impl Paths {
             data_dir: dirs.data_dir().to_path_buf(),
             cache_dir: dirs.cache_dir().to_path_buf(),
             state_dir,
+            autostart_dir: base.config_dir().join("autostart"),
             downloads_dir: videos
                 .unwrap_or_else(|| dirs.data_dir().join("downloads"))
                 .join("Musubi"),
@@ -50,6 +55,7 @@ impl Paths {
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
             state_dir: root.join("state"),
+            autostart_dir: root.join("autostart"),
             downloads_dir: root.join("videos").join("Musubi"),
         };
         paths.ensure()?;

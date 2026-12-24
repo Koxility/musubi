@@ -7,6 +7,7 @@ mod anilist;
 mod anilist_login;
 mod app;
 mod downloads;
+mod finished;
 mod home;
 mod icons;
 mod images;
@@ -22,6 +23,8 @@ mod theme;
 mod ui;
 mod updates;
 mod video;
+mod whats_new;
+mod window;
 
 use anyhow::Context;
 use musubi_core::Core;
@@ -29,28 +32,19 @@ use musubi_core::Core;
 use app::App;
 pub use video::{VideoLink, embedded_player};
 
-/// Startet die GUI und kehrt beim Schließen des Fensters zurück.
-pub fn run(core: Core, video: Option<VideoLink>) -> anyhow::Result<()> {
-    let mut app = iced::application(
-        move || App::boot(core.clone(), video.clone()),
+/// Runs the app until the user quits. With `hidden` it starts in the tray, without a window.
+pub fn run(core: Core, video: Option<VideoLink>, hidden: bool) -> anyhow::Result<()> {
+    // A daemon goes on without a window. Hiding the window instead is not an option,
+    // because Wayland does not know hidden windows.
+    let mut app = iced::daemon(
+        move || App::boot(core.clone(), video.clone(), hidden),
         App::update,
-        App::view,
+        window::view,
     )
     .title("Musubi")
-    .theme(App::theme)
+    .theme(|app: &App, _window| app.theme())
     .subscription(App::subscription)
-    .default_font(theme::BODY)
-    .window(iced::window::Settings {
-        size: iced::Size::new(1360.0, 880.0),
-        min_size: Some(iced::Size::new(960.0, 620.0)),
-        icon: logo::window_icon(),
-        platform_specific: iced::window::settings::PlatformSpecific {
-            // Muss zu `StartupWMClass` in `packaging/musubi.desktop` passen.
-            application_id: "io.github.musubi.Musubi".to_owned(),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
+    .default_font(theme::BODY);
     for font in theme::FONT_FILES {
         app = app.font(font);
     }

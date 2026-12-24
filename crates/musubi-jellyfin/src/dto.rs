@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use musubi_domain::{Episode, ItemKind, LibraryItem, Segment, SegmentKind, ShelfItem};
+use musubi_domain::{Episode, ItemKind, LibraryItem, Previews, Segment, SegmentKind, ShelfItem};
 use serde::Deserialize;
 
 use crate::{TICKS_PER_SECOND, provider_map, ticks_to_secs};
@@ -65,6 +65,53 @@ impl MediaSegmentDto {
             kind,
             start: secs(self.start_ticks),
             end: secs(self.end_ticks),
+        })
+    }
+}
+
+/// The preview pictures of an item, by media source and picture width.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct TrickplayDto {
+    trickplay: Option<BTreeMap<String, BTreeMap<String, TrickplayInfoDto>>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct TrickplayInfoDto {
+    width: u32,
+    height: u32,
+    tile_width: u32,
+    tile_height: u32,
+    thumbnail_count: u32,
+    /// Milliseconds between two pictures.
+    interval: u32,
+}
+
+/// Wider pictures than this only cost memory; the seek bar shows them small.
+const PREVIEW_WIDTH: u32 = 320;
+
+impl TrickplayDto {
+    pub fn into_previews(self, item_id: &str) -> Option<Previews> {
+        let mut sources = self.trickplay?;
+        // Of several versions, the one that plays by default carries the item's own ID.
+        let source_id = sources
+            .contains_key(item_id)
+            .then(|| item_id.to_owned())
+            .or_else(|| sources.keys().next().cloned())?;
+        let info = sources
+            .remove(&source_id)?
+            .into_values()
+            .min_by_key(|info| info.width.abs_diff(PREVIEW_WIDTH))?;
+        Some(Previews {
+            item_id: item_id.to_owned(),
+            source_id,
+            width: info.width,
+            height: info.height,
+            columns: info.tile_width,
+            rows: info.tile_height,
+            count: info.thumbnail_count,
+            interval: f64::from(info.interval) / 1000.0,
         })
     }
 }

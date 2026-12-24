@@ -500,6 +500,46 @@ async fn subtitles_are_only_fetched_from_the_server_itself() {
 }
 
 #[tokio::test]
+async fn previews_use_the_default_version_in_a_small_size() {
+    let server = MockServer::start().await;
+    let info = |width: u32| {
+        json!({"Width": width, "Height": width / 16 * 9, "TileWidth": 10, "TileHeight": 10,
+               "ThumbnailCount": 142, "Interval": 10_000, "Bandwidth": 1})
+    };
+    Mock::given(method("GET"))
+        .and(path("/Items/e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Id": "e1", "Type": "Episode",
+            "Trickplay": {
+                "a-directors-cut": {"320": info(320)},
+                "e1": {"160": info(160), "320": info(320), "1280": info(1280)},
+            },
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/Items/e2"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Id": "e2", "Type": "Episode"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/Videos/e1/Trickplay/320/1.jpg"))
+        .and(query_param("mediaSourceId", "e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"jpg".to_vec()))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+
+    let previews = client.previews("u1", "e1").await.unwrap().unwrap();
+    assert_eq!((previews.width, previews.height), (320, 180));
+    assert_eq!((previews.count, previews.interval), (142, 10.0));
+    assert_eq!(client.preview_sheet(&previews, 1).await.unwrap(), b"jpg");
+    assert_eq!(client.previews("u1", "e2").await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn segments_keep_only_what_can_be_skipped() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

@@ -64,6 +64,9 @@ pub(crate) struct Inner {
     pub skip_times_endpoint: Option<String>,
     /// Answers of TheIntroDB, kept until the app closes.
     pub skip_times: Mutex<HashMap<crate::skip_times::SkipQuery, Vec<Segment>>>,
+    /// The tray icon, while there is one, and whether a panel shows it.
+    pub tray: tokio::sync::Mutex<Option<ksni::Handle<crate::desktop::Tray>>>,
+    pub tray_shown: std::sync::atomic::AtomicBool,
     pub http: reqwest::Client,
 }
 
@@ -263,6 +266,8 @@ impl Core {
             install_kind: options.install_kind,
             skip_times_endpoint: options.skip_times_endpoint,
             skip_times: Mutex::new(HashMap::new()),
+            tray: tokio::sync::Mutex::new(None),
+            tray_shown: std::sync::atomic::AtomicBool::new(false),
             http,
         });
 

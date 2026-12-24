@@ -36,11 +36,16 @@ pub struct Config {
 pub struct NotificationsConfig {
     /// A desktop notification when an episode of a title the user watches has aired.
     pub new_episodes: bool,
+    /// Another one when such an episode is on the Jellyfin server.
+    pub on_server: bool,
 }
 
 impl Default for NotificationsConfig {
     fn default() -> Self {
-        Self { new_episodes: true }
+        Self {
+            new_episodes: true,
+            on_server: true,
+        }
     }
 }
 
@@ -99,6 +104,8 @@ pub struct SyncConfig {
     pub auto_sync: bool,
     /// Anteil der Laufzeit, ab dem eine Episode als gesehen gilt (0.0..=1.0).
     pub watched_threshold: f64,
+    /// Ask for a score when the last episode completes a title that has none.
+    pub ask_for_score: bool,
 }
 
 impl Default for SyncConfig {
@@ -106,6 +113,7 @@ impl Default for SyncConfig {
         Self {
             auto_sync: true,
             watched_threshold: 0.85,
+            ask_for_score: true,
         }
     }
 }
@@ -217,7 +225,7 @@ pub struct ViewConfig {
     pub size: ViewSize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     /// The guided setup was completed or dismissed on purpose.
@@ -227,6 +235,12 @@ pub struct UiConfig {
     pub anilist: ViewConfig,
     /// The navigation rail is hidden; only its menu button stays.
     pub sidebar_collapsed: bool,
+    /// Closing the window leaves Musubi running in the tray.
+    pub keep_running: bool,
+    /// The user was told about that once.
+    pub background_explained: bool,
+    /// The version whose news the user has seen, such as `0.8.0`.
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -239,6 +253,9 @@ impl Default for UiConfig {
                 size: ViewSize::Medium,
             },
             sidebar_collapsed: false,
+            keep_running: true,
+            background_explained: false,
+            last_seen_version: None,
         }
     }
 }
