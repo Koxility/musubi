@@ -170,6 +170,10 @@ fn preview_sheet(seed: &str) -> Vec<u8> {
 fn image_response(request: &Request) -> ResponseTemplate {
     let path = request.url.path();
     let seed = path.split('/').nth(2).unwrap_or("x");
+    // Like most servers for some titles: no picture of the name.
+    if path.ends_with("Logo") {
+        return ResponseTemplate::new(404);
+    }
     let (width, height) = if path.ends_with("Primary") && !seed.contains("-e") {
         (240, 360)
     } else if path.ends_with("Square") {

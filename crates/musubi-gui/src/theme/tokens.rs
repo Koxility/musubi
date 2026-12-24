@@ -79,9 +79,6 @@ pub const T_PAGE: f32 = 32.0;
 pub const T_HERO: f32 = 48.0;
 
 // Motion. Short and eased out: things settle, they do not bounce.
-/// Layout changes such as the sidebar sliding away.
-pub const MOTION: Duration = Duration::from_millis(220);
-
 /// Fades of pages and covers.
 pub const FADE: Duration = Duration::from_millis(140);
 

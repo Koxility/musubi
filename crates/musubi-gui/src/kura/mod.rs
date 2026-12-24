@@ -1,5 +1,5 @@
 //! What the user's Kura server offers: finding titles, the calendar, and their requests
-//! with the download queue. The group in the sidebar only shows while Kura is connected.
+//! with the download queue. The area only shows while Kura is connected.
 
 mod calendar;
 mod discover;

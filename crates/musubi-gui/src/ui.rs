@@ -568,6 +568,49 @@ pub fn picture<'a, M: Clone + 'a>(
         .into()
 }
 
+/// The name of a title: its own lettering if the server has it, else large text.
+pub fn title_art<'a, M: Clone + 'a>(
+    images: &'a ImageCache,
+    item_id: &str,
+    name: &str,
+    want: fn(ImageKey) -> M,
+) -> Element<'a, M> {
+    let key = ImageKey::Logo(item_id.to_owned());
+    let content: Element<'a, M> = match images.get(&key) {
+        Some(handle) => container(
+            image(handle.clone())
+                .opacity(images.opacity(&key))
+                .content_fit(ContentFit::Contain),
+        )
+        .max_width(440)
+        .max_height(150)
+        .into(),
+        None => container(
+            text(ellipsize(name, 70))
+                .size(theme::T_HERO)
+                .font(theme::DISPLAY)
+                .line_height(1.08),
+        )
+        .max_width(760)
+        .into(),
+    };
+    sensor(content)
+        .key(key.clone())
+        .on_show(move |_| want(key.clone()))
+        .into()
+}
+
+/// Facts about a title as a row of small outlined pills.
+pub fn facts<'a, M: 'a>(values: impl IntoIterator<Item = String>) -> Element<'a, M> {
+    let pills = values.into_iter().map(|value| {
+        container(text(value).size(theme::T_LABEL).font(theme::MEDIUM))
+            .padding([4, 11])
+            .style(theme::fact)
+            .into()
+    });
+    row(pills).spacing(S2).wrap().vertical_spacing(S2).into()
+}
+
 /// Dünner Fortschrittsbalken in einer Kordelfarbe.
 pub fn progress<'a, M: 'a>(value: f32, width: impl Into<Length>, color: Color) -> Element<'a, M> {
     progress_bar(0.0..=1.0, value.clamp(0.0, 1.0))

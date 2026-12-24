@@ -14,6 +14,8 @@ use crate::theme;
 pub enum ImageKey {
     Poster(String),
     Backdrop(String),
+    /// The title of a Jellyfin item as a picture, where the server has one.
+    Logo(String),
     Cover(String),
     /// A cover from one of Kura's sites, by the address Kura names.
     Kura(String),
@@ -54,6 +56,7 @@ async fn fetch(core: &Core, key: &ImageKey) -> Result<(PathBuf, Handle), String>
     let path = match key {
         ImageKey::Poster(id) => core.poster(id).await,
         ImageKey::Backdrop(id) => core.backdrop(id).await,
+        ImageKey::Logo(id) => core.logo(id).await,
         ImageKey::Cover(url) => core.cover(url).await,
         ImageKey::Kura(url) => core.kura_cover(url).await,
     }

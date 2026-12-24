@@ -62,9 +62,47 @@ pub fn inset(_: &Theme) -> container::Style {
     }
 }
 
-pub fn rail(_: &Theme) -> container::Style {
+/// Surface of the bar at the top. It floats over pictures, so it lets a little through.
+pub fn bar(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SURFACE.into()),
+        background: Some(alpha(BG, 0.78).into()),
+        border: outlined(alpha(TEXT, 0.12), PILL),
+        ..container::Style::default()
+    }
+}
+
+/// Choice in the bar at the top.
+pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(alpha(TEXT, 0.13), TEXT, rounded(PILL)),
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.06), TEXT, rounded(PILL))
+        }
+        _ => flat(Color::TRANSPARENT, alpha(TEXT, 0.74), rounded(PILL)),
+    }
+}
+
+/// A picture that is a button.
+pub fn bare(_: &Theme, _: button::Status) -> button::Style {
+    flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
+}
+
+/// Small mark on a picture, e.g. a runtime.
+pub fn on_picture(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.8).into()),
+        text_color: Some(TEXT),
+        border: rounded(PILL),
+        ..container::Style::default()
+    }
+}
+
+/// A fact about a title: outlined, without a meaning of its own.
+pub fn fact(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.4).into()),
+        text_color: Some(TEXT),
+        border: outlined(alpha(TEXT, 0.16), PILL),
         ..container::Style::default()
     }
 }

@@ -25,7 +25,7 @@ const CARD_PADDING: f32 = 6.0;
 /// Backdrops are 16:9. At that ratio the hero shows the whole picture.
 const BACKDROP_RATIO: f32 = 9.0 / 16.0;
 /// Share of the window height the hero may take, so the first shelf stays in view below.
-const HERO_SHARE: f32 = 0.68;
+const HERO_SHARE: f32 = 0.8;
 const HERO_MIN: f32 = 380.0;
 
 /// Height of the hero for a page of this size: as tall as the backdrop needs to show
@@ -56,9 +56,14 @@ struct Drag {
     velocity: f32,
 }
 
+/// Titles that take turns on the stage.
+const STAGE: usize = 6;
+
 #[derive(Default)]
 pub struct State {
     shelves: HomeShelves,
+    /// The title on the stage.
+    on_stage: usize,
     loading: bool,
     /// The shelf under the pointer.
     hovered: Option<&'static str>,
@@ -78,6 +83,8 @@ pub enum Msg {
     /// Carries the navigation generation of the click: whoever switched pages meanwhile
     /// must not be thrown back into a detail page.
     Opened(u64, Result<LibraryItem, String>),
+    /// Puts another title on the stage.
+    Stage(usize),
     /// Scrolls a shelf sideways.
     Scroll(&'static str, f32),
     /// The page or a shelf moved.
@@ -205,6 +212,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Opened(_, Ok(_)) => {}
         Msg::Opened(_, Err(error)) => app.toast(error, false),
+        Msg::Stage(index) => app.home.on_stage = index,
         Msg::Scroll(id, step) => glide(app, id, step),
         Msg::Scrolled(to) => app.scrolled(to),
         Msg::Hover(shelf) => {
@@ -347,7 +355,13 @@ fn poster_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
 
 /// Hero for the title the user most likely continues with. The backdrop keeps its 16:9
 /// frame where the window allows, so faces and logos are not cut off.
-fn hero<'a>(app: &'a App, item: &'a ShelfItem, reason: &'a str, height: f32) -> Element<'a, Msg> {
+fn hero<'a>(
+    app: &'a App,
+    stage: &[(&'a ShelfItem, &'static str)],
+    height: f32,
+) -> Element<'a, Msg> {
+    let shown = app.home.on_stage.min(stage.len().saturating_sub(1));
+    let (item, reason) = stage[shown];
     let backdrop = ui::picture(
         &app.images,
         Some(ImageKey::Backdrop(item.library_id.clone())),
@@ -381,13 +395,7 @@ fn hero<'a>(app: &'a App, item: &'a ShelfItem, reason: &'a str, height: f32) -> 
     }
     let mut info = column![
         meta,
-        container(
-            text(ui::ellipsize(&item.title, 70))
-                .size(theme::T_HERO)
-                .font(theme::DISPLAY)
-                .line_height(1.1)
-        )
-        .max_width(760),
+        ui::title_art(&app.images, &item.library_id, &item.title, want),
     ]
     .spacing(theme::S3);
     if let Some(progress) = item.progress() {
@@ -408,7 +416,10 @@ fn hero<'a>(app: &'a App, item: &'a ShelfItem, reason: &'a str, height: f32) -> 
         container(
             row![
                 ui::hero_action(Icon::Play, label, Msg::Play(item.clone())),
-                ui::secondary("Details", Msg::Open(item.clone())),
+                button(text("Details").size(theme::T_TITLE).font(theme::SEMIBOLD),)
+                    .padding([13, 26])
+                    .style(theme::ghost_button)
+                    .on_press(Msg::Open(item.clone())),
             ]
             .spacing(theme::S3)
             .align_y(Center),
@@ -429,14 +440,93 @@ fn hero<'a>(app: &'a App, item: &'a ShelfItem, reason: &'a str, height: f32) -> 
             .padding(iced::Padding {
                 top: 0.0,
                 right: theme::S6,
-                bottom: theme::S6,
+                bottom: theme::S4,
                 left: theme::S6,
             })
             .height(height)
             .align_y(iced::Bottom),
     ]
+    .push((stage.len() > 1).then(|| turns(shown, stage.len(), height)))
     .height(height)
     .into()
+}
+
+/// Arrows and dots that change the title on the stage.
+fn turns<'a>(shown: usize, count: usize, height: f32) -> Element<'a, Msg> {
+    let arrow = |glyph, tip, to| {
+        ui::icon_button(
+            glyph,
+            17.0,
+            theme::TEXT,
+            Some(Msg::Stage(to)),
+            tip,
+            theme::ghost_button,
+        )
+    };
+    let dots = (0..count).map(|index| {
+        let (width, color) = if index == shown {
+            (20.0, theme::TEXT)
+        } else {
+            (7.0, theme::alpha(theme::TEXT, 0.35))
+        };
+        button(
+            container(Space::new())
+                .width(width)
+                .height(7)
+                .style(theme::solid(color, theme::PILL)),
+        )
+        .padding([6, 0])
+        .style(theme::bare)
+        .on_press(Msg::Stage(index))
+        .into()
+    });
+    container(
+        row![
+            arrow(
+                Icon::ChevronLeft,
+                "Previous title",
+                (shown + count - 1) % count
+            ),
+            row(dots).spacing(6).align_y(Center),
+            arrow(Icon::ChevronRight, "Next title", (shown + 1) % count),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center),
+    )
+    .width(Fill)
+    .height(height)
+    .align_x(iced::Right)
+    .align_y(iced::Bottom)
+    .padding(iced::Padding {
+        top: 0.0,
+        right: theme::S6,
+        bottom: theme::S5,
+        left: 0.0,
+    })
+    .into()
+}
+
+/// What the stage shows, best first: what to go on with, then what comes next, then what is
+/// new. Each title once.
+fn stage(shelves: &HomeShelves) -> Vec<(&ShelfItem, &'static str)> {
+    let mut stage: Vec<(&ShelfItem, &'static str)> = Vec::new();
+    for (items, reason) in [
+        (&shelves.continue_watching, "Continue watching"),
+        (&shelves.next_up, "Next up"),
+        (&shelves.latest, "Recently added"),
+    ] {
+        for item in items {
+            if stage.len() < STAGE && !stage.iter().any(|(i, _)| i.library_id == item.library_id) {
+                stage.push((item, reason));
+            }
+        }
+    }
+    stage
+}
+
+/// Whether Home starts with a picture.
+pub fn has_stage(app: &App) -> bool {
+    app.auth.jellyfin_user.is_some() && !stage(&app.home.shelves).is_empty()
 }
 
 fn page(app: &App, size: Size) -> Element<'_, Msg> {
@@ -448,13 +538,8 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             "Log in to Jellyfin in Settings to see what to watch next.",
         );
     }
-    let featured = shelves
-        .continue_watching
-        .first()
-        .map(|i| (i, "Continue watching"))
-        .or(shelves.next_up.first().map(|i| (i, "Next up")))
-        .or(shelves.latest.first().map(|i| (i, "Recently added")));
-    let Some((featured, reason)) = featured else {
+    let stage = stage(shelves);
+    if stage.is_empty() {
         return if app.home.loading {
             center(ui::muted("Loading your library…")).into()
         } else {
@@ -464,8 +549,8 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
                 "Titles appear here once your Jellyfin libraries have content.",
             )
         };
-    };
-    let mut content = column![hero(app, featured, reason, hero_height(size))].spacing(theme::S6);
+    }
+    let mut content = column![hero(app, &stage, hero_height(size))].spacing(theme::S4);
     let wide = |items: &'_ [ShelfItem]| -> Vec<Element<'_, Msg>> {
         items.iter().map(|i| wide_card(app, i)).collect()
     };
@@ -527,7 +612,7 @@ mod tests {
         // A narrow page: the 16:9 frame fits, nothing is cropped.
         assert_eq!(hero_height(Size::new(960.0, 900.0)), 540.0);
         // A wide page: capped, so the first shelf still shows below.
-        assert_eq!(hero_height(Size::new(1600.0, 800.0)), 544.0);
+        assert_eq!(hero_height(Size::new(1600.0, 800.0)), 640.0);
         // A tiny window still gets a usable hero.
         assert_eq!(hero_height(Size::new(500.0, 300.0)), HERO_MIN);
     }

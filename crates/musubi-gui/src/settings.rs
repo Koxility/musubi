@@ -463,7 +463,7 @@ fn kura(app: &App) -> Element<'_, Msg> {
     column![
         service_head("Kura", account.is_some(), status, theme::KURA),
         ui::muted(
-            "Adds Discover, Calendar and Requests to the sidebar. Create the key in Kura under \
+            "Adds an area with Discover, Calendar and Requests. Create the key in Kura under \
              Settings → User → API keys."
         ),
         ui::field("Kura address", &s.kura_url, |v| Msg::Edit(Edit::KuraUrl(v))),

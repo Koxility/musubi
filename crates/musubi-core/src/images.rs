@@ -56,6 +56,17 @@ impl Core {
         Ok(path)
     }
 
+    /// Path to the title picture of a Jellyfin item. Fails for items without one.
+    pub async fn logo(&self, item_id: &str) -> Result<PathBuf> {
+        let path = self.image_path("jf-logo", item_id);
+        if !path.exists() {
+            let session = self.require_jellyfin()?;
+            let bytes = session.client.logo(item_id, 800).await?;
+            self.store_image(&path, &bytes).await?;
+        }
+        Ok(path)
+    }
+
     /// Pfad zum AniList-Cover.
     pub async fn cover(&self, url: &str) -> Result<PathBuf> {
         let path = self.inner.paths.images_dir().join(cache_name("al", url));

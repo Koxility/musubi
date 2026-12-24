@@ -21,9 +21,12 @@ pub enum Msg {
     Nothing,
 }
 
+/// Size of a new window.
+pub const SIZE: iced::Size = iced::Size::new(1360.0, 880.0);
+
 fn settings() -> window::Settings {
     window::Settings {
-        size: iced::Size::new(1360.0, 880.0),
+        size: SIZE,
         min_size: Some(iced::Size::new(960.0, 620.0)),
         icon: logo::window_icon(),
         // Musubi decides itself what closing the window means.

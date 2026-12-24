@@ -21,6 +21,7 @@ mod settings;
 mod setup;
 mod sync;
 mod theme;
+mod topbar;
 mod ui;
 mod updates;
 mod video;

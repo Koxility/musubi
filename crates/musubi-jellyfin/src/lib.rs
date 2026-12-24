@@ -699,6 +699,11 @@ impl Client {
         self.image(item_id, "Backdrop", max_width).await
     }
 
+    /// The title as a picture with a transparent background. Not every item has one.
+    pub async fn logo(&self, item_id: &str, max_width: u32) -> Result<Vec<u8>> {
+        self.image(item_id, "Logo", max_width).await
+    }
+
     // Wiedergabe -------------------------------------------------------------------------
 
     /// Fragt den Server, wie das Item abgespielt werden soll. GStreamer mit `gst-libav` spielt
