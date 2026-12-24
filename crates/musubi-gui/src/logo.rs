@@ -1,5 +1,5 @@
 //! The Musubi logo. There is one source, `packaging/musubi.svg`, which the launcher entry
-//! installs as well; the sidebar, the About line and the window icon all draw it.
+//! installs as well; the bar at the top, the About line and the window icon all draw it.
 
 use std::sync::LazyLock;
 

@@ -4,10 +4,12 @@ use iced::widget::{column, container, row, text};
 use iced::{Center, Color, Element, Fill};
 use musubi_core::domain::{KuraRequest, QueueTitle, RequestAction, RequestState};
 
-use super::{Msg, Tab, note, padded, page};
+use super::{Msg, Tab, note, padded, page, want};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::{theme, ui};
+
+const COVER: (f32, f32) = (44.0, 66.0);
 
 fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
     let account = app.auth.kura.as_ref();
@@ -34,7 +36,9 @@ fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
         facts.push(day.format("%Y-%m-%d").to_string());
     }
     facts.retain(|fact| !fact.is_empty());
+    let cover = app.kura.listed_cover(&request.site, &request.slug);
     let mut line = row![
+        ui::picture(&app.images, cover, COVER.0, COVER.1, want),
         column![
             text(ui::ellipsize(&request.series_title, 70))
                 .size(theme::T_BODY)
@@ -44,7 +48,7 @@ fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
         .spacing(2)
         .width(Fill)
     ]
-    .spacing(theme::S2)
+    .spacing(theme::S3)
     .align_y(Center);
     if request.state == RequestState::Open {
         let decide = |action| Msg::Decide(request.id, action);
@@ -63,7 +67,8 @@ fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
         .into()
 }
 
-fn queued(title: QueueTitle) -> Element<'static, Msg> {
+fn queued(app: &App, title: QueueTitle) -> Element<'_, Msg> {
+    let cover = app.kura.listed_cover(&title.site, &title.slug);
     let episodes = if title.total == 1 {
         "episode"
     } else {
@@ -108,7 +113,14 @@ fn queued(title: QueueTitle) -> Element<'static, Msg> {
         let failed = format!("{} failed: {}", title.failed, ui::ellipsize(&error, 160));
         lines = lines.push(ui::error_line(failed));
     }
-    lines.padding([theme::S3, theme::S2]).into()
+    row![
+        ui::picture(&app.images, cover, COVER.0, COVER.1, want),
+        lines.width(Fill)
+    ]
+    .spacing(theme::S3)
+    .padding([theme::S3, theme::S2])
+    .align_y(Center)
+    .into()
 }
 
 pub fn view(app: &App) -> Element<'_, Msg> {
@@ -130,24 +142,20 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         titles.iter().filter(active).count()
     });
     let tab = |label, tab| (label, state.tab == tab, Msg::Tab(tab));
-    let header = column![
-        ui::page_header("Requests", None, vec![]),
-        column![
-            ui::tabs(
-                [
-                    tab(named("Requests", open), Tab::Requests),
-                    tab(named("Queue", active), Tab::Queue),
-                ],
-                theme::KURA,
-            ),
-            ui::divider(),
-        ],
-    ]
-    .spacing(theme::S4);
+    let header = ui::page_bar(
+        ui::tabs(
+            [
+                tab(named("Requests", open), Tab::Requests),
+                tab(named("Queue", active), Tab::Queue),
+            ],
+            theme::KURA,
+        ),
+        vec![],
+    );
 
     let (Some(requests), Some(titles)) = (&state.requests, titles) else {
         let error = state.poll_error.as_deref();
-        return page(header.into(), note(error, "Loading from Kura…"));
+        return page(header, note(error, "Loading from Kura…"));
     };
     let rows: Vec<Element<'_, Msg>> = match state.tab {
         Tab::Requests if requests.is_empty() => {
@@ -156,7 +164,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
                 "No requests yet",
                 "Find a title under Discover or in the Calendar and ask for it there.",
             );
-            return page(header.into(), empty);
+            return page(header, empty);
         }
         Tab::Queue if titles.is_empty() => {
             let empty = ui::empty_state(
@@ -164,7 +172,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
                 "The queue is empty",
                 "Accepted requests show up here while Kura downloads them.",
             );
-            return page(header.into(), empty);
+            return page(header, empty);
         }
         Tab::Requests => {
             // What waits comes first, then the newest.
@@ -172,7 +180,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
             sorted.sort_by_key(|r| (r.state != RequestState::Open, -r.created_at));
             sorted.into_iter().map(|r| request(app, r)).collect()
         }
-        Tab::Queue => titles.into_iter().map(queued).collect(),
+        Tab::Queue => titles.into_iter().map(|t| queued(app, t)).collect(),
     };
     let mut content = column![].spacing(theme::S3);
     if let Some(error) = &state.poll_error {
@@ -187,5 +195,5 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         .padding([theme::S1, theme::S3])
         .width(Fill)
         .style(theme::surface);
-    page(header.into(), ui::scroll(padded(content.push(list))))
+    page(header, ui::scroll(padded(content.push(list))))
 }

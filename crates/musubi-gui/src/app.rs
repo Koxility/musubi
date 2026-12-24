@@ -99,6 +99,7 @@ pub enum Message {
     /// A frame of a running animation.
     Frame(Instant),
     Core(CoreEvent),
+    WantImage(ImageKey),
     ImageLoaded(ImageKey, Result<Handle, String>),
     Notify(Result<(), String>),
     Home(home::Msg),
@@ -596,6 +597,7 @@ impl App {
                 return home::frame(self, dt);
             }
             Message::Core(event) => return self.on_core_event(event),
+            Message::WantImage(key) => return self.want_image(key),
             Message::ImageLoaded(key, result) => self.images.loaded(key, result),
             Message::Notify(result) => self.report(result),
             Message::Home(msg) => return home::update(self, msg),
@@ -662,7 +664,12 @@ impl App {
 
     /// Whether the visible page has a picture at its top edge.
     fn runs_under_bar(&self) -> bool {
-        self.shows_detail() || (self.page == Page::Home && home::has_stage(self))
+        self.shows_detail()
+            || match self.page {
+                Page::Home => home::has_stage(self),
+                Page::Profile => profile::has_banner(self),
+                _ => false,
+            }
     }
 
     fn page_content(&self) -> Element<'_, Message> {
@@ -985,7 +992,7 @@ mod tests {
         let _ = library::open_detail(&mut app, show());
         assert!(!app.scroll.contains_key(ui::DETAIL_SCROLL));
 
-        // A click in the sidebar starts over.
+        // A click in the bar starts over.
         let _ = app.update(Message::Navigate(Page::Library));
         assert!(app.scroll.is_empty());
     }

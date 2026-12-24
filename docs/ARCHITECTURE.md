@@ -37,15 +37,18 @@ The GUI is pure Rust without system toolkits like GTK and looks the same on ever
 - The design system lives in `theme/`: `tokens.rs` names every colour, spacing step, radius and font size, `fonts.rs` embeds Geist (interface) and Geist Mono (versions and other fixed text), and `styles.rs` builds all widget styles from those tokens. Pages use the tokens and the components in `ui.rs` instead of literals.
 - The look is shared with [Kura](https://github.com/Koxility/kura): the neutral scale (`BG`, `SURFACE`, `HOVER`, `LINE`, `TEXT`, `TEXT_2`, `TEXT_3`), the state colours (`OK`, `WARN`, `BAD`, `INFO`), the 8px radius and the type sizes are the values of Kura's `tokens.css`. There is no brand colour: a primary action is `TEXT` on `BG` turned around, everything else is outlined or bare, and surfaces are flat with hairline borders. `INFO` blue is used for updates only.
 - Two accent colours carry meaning on top of that. Red (`WATCH`) marks watching in Jellyfin: playback progress, the Jellyfin connection, unwatched counts. Teal (`TRACK`) marks tracking on AniList: status, list progress, sync, the `+1` pill. They mark things and never fill a large area; buttons do not use them. The knot mark shows where a title is connected to both. Violet (`KURA`, the accent of Kura's `tokens.css`) marks what comes from the Kura server in the same way.
-- The logo has one source, `packaging/musubi.svg`. `logo.rs` draws it in the sidebar and the About line and renders it with resvg for the window icon; the launcher entry installs the same file.
+- The logo has one source, `packaging/musubi.svg`. `logo.rs` draws it in the bar at the top and the About line and renders it with resvg for the window icon; the launcher entry installs the same file.
 - Icons are hand-made SVGs in `icons.rs`, rendered by resvg. A test parses every icon with usvg so a broken one cannot silently disappear.
+- `topbar.rs` holds the navigation: `AREAS` groups the pages, and every page but Settings belongs to exactly one (a test checks it). The bar lies over the page in a stack. Pages that start with a large picture run under it (`App::runs_under_bar`), the others get its height as padding. Whether the pages of an area fit into the bar depends on the window width, which `App::size` follows.
+- Pages have no title of their own where the bar names them; `ui::page_bar` holds their tabs and actions. Cover grids share the whole line (`ui::fit`).
+- A title's lettering (`ImageKey::Logo`) and the user's picture (`ImageKey::Avatar`) come from Jellyfin. Not every title or user has one, so text and an initial stand in until they load.
 - Library and AniList offer a grid and a list in three sizes. The choice is stored per page in `config.toml` (`[ui.library]`, `[ui.anilist]`) through `Core::update_config`.
 - Posters load only when they scroll into view. The cache files are named `*.img`, so the GUI reads them as bytes; when given a path, Iced picks the decoder by file extension.
 - Iced has no virtualized grids, so the library builds widgets for every title.
 - Iced keeps widget state such as scroll position as long as the same widget type sits at the same place in the tree. On every view change (page switch, detail page opened or closed), the nesting depth of the page alternates so that the new view starts fresh. The extra level is a `column`; a `container` would add none, because it passes its content's state through. Where the user comes back to a view, after closing a detail page or the player, the app scrolls it back: scroll areas with an ID report their position, and `App::restore_scroll` applies it to the new widgets. `keyed_column` is not an option here: in Iced 0.14 it diffs equally long child lists without a type check and panics when the page type changes.
 - Dialogs and the toast are layers in a stack in `App::view` that is always there. Wrapping the page only while a dialog is open would move it one level down and reset its state in the same way.
 - `whats_new.rs` shows the notes of the releases since `ui.last_seen_version`. `Core::release_notes` fetches them from GitHub, so nothing about a version is built into the program and a corrected release text shows at once. A version counts as seen when its dialog was closed; offline, the next start asks again.
-- Motion runs on one frame clock: `Message::Frame` from `window::frames()`, subscribed only while something moves (`App::animating`: the sidebar, a gliding shelf, a cover or a page fading in). Every animated value is read at `App::frame`. Whoever starts a motion sets `frame` to now. The page fade is a veil over the page that is always in the tree; inserting it only while fading would reset the page's widget state.
+- Motion runs on one frame clock: `Message::Frame` from `window::frames()`, subscribed only while something moves (`App::animating`: a gliding shelf, a cover or a page fading in). Every animated value is read at `App::frame`. Whoever starts a motion sets `frame` to now. The page fade is a veil over the page that is always in the tree; inserting it only while fading would reset the page's widget state.
 - Shelves on Home are dragged through raw pointer events (`home::subscription`), because the cards are buttons and capture the press before a wrapping widget sees it. A press that became a drag suppresses the click that ends it.
 
 ### Player: GStreamer inside the window
@@ -67,7 +70,7 @@ About a dozen operations do not justify a code generation step with a checked-in
 
 ### Build info
 
-`crates/musubi-gui/build.rs` embeds the short git commit. The sidebar and the bottom of the Settings page show it next to the version, which makes it obvious whether a launcher starts an outdated binary.
+`crates/musubi-gui/build.rs` embeds the short git commit. The account menu and the bottom of the Settings page show it next to the version, which makes it obvious whether a launcher starts an outdated binary.
 
 ## Flows
 
@@ -172,7 +175,7 @@ The rate limiter starts at the measured limit of 30 requests per minute, adopts 
 
 ### Kura
 
-`musubi-kura` is the client for the `/api/v1` of a [Kura](https://github.com/Koxility/kura) server, `musubi-core/src/kura.rs` holds the session, and the GUI's `kura/` has the pages. The sidebar group and the pages only exist while a key is connected.
+`musubi-kura` is the client for the `/api/v1` of a [Kura](https://github.com/Koxility/kura) server, `musubi-core/src/kura.rs` holds the session, and the GUI's `kura/` has the pages. The area in the bar and its pages only exist while a key is connected.
 
 - **Login.** `connect_kura` asks `GET /status` who the key belongs to and saves key and address only after that. Name and role are kept, so a start needs no request; Discover asks again and takes over a changed role.
 - **Role.** An admin's order goes to `POST /queue` and downloads right away, everyone else's to `POST /requests`, as in Kura's own web app.

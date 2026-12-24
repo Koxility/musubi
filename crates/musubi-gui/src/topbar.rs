@@ -1,11 +1,14 @@
 //! Navigation: a floating pill with the areas of the app, the pages of the current area on
 //! the left, and the account menu on the right. Pages with a large picture run underneath.
 
-use iced::widget::{Space, button, column, container, mouse_area, opaque, row, stack, text};
+use iced::widget::{
+    Space, button, column, container, mouse_area, opaque, rich_text, row, span, stack, text,
+};
 use iced::{Center, Color, Element, Fill, Right};
 
 use crate::app::{App, COMMIT, Message, Page, VERSION};
 use crate::icons::Icon;
+use crate::images::ImageKey;
 use crate::{logo, theme, ui, updates, whats_new};
 
 /// Height the bar takes on pages that start below it.
@@ -15,6 +18,7 @@ const SECOND_LINE: f32 = 44.0;
 /// From this window width on, the pages of an area fit beside the pill.
 const ONE_LINE: f32 = 1200.0;
 const MENU_WIDTH: f32 = 264.0;
+const AVATAR: f32 = 34.0;
 
 /// An area of the app with the pages it holds. The first is the one the pill opens.
 struct Area {
@@ -53,7 +57,7 @@ const AREAS: [Area; 4] = [
     },
     Area {
         name: "Kura",
-        icon: Icon::Search,
+        icon: Icon::Storehouse,
         cord: theme::KURA,
         pages: &[
             (Page::KuraDiscover, "Discover"),
@@ -132,45 +136,25 @@ fn pages(app: &App) -> Option<Element<'_, Message>> {
     )
 }
 
+/// The user's picture from Jellyfin. It opens the menu.
 fn account(app: &App) -> Element<'_, Message> {
-    let name = app
-        .auth
-        .jellyfin_user
-        .as_deref()
-        .or(app.auth.anilist_user.as_deref())
-        .unwrap_or("Not logged in");
-    let initial = name.chars().next().unwrap_or('?').to_uppercase();
-    let face = container(
-        text(initial.to_string())
-            .size(theme::T_LABEL)
-            .font(theme::SEMIBOLD)
-            .color(theme::BG),
-    )
-    .center_x(24)
-    .center_y(24)
-    .style(theme::solid(theme::TEXT, theme::PILL));
-    let content = button(
-        row![
-            face,
-            text(ui::ellipsize(name, 14))
-                .size(theme::T_SMALL)
-                .font(theme::MEDIUM),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center),
-    )
-    .padding(iced::Padding {
-        top: 4.0,
-        right: 14.0,
-        bottom: 4.0,
-        left: 4.0,
-    })
-    .style(theme::pill_item(app.menu || app.page == Page::Settings))
-    .on_press(Message::ToggleMenu);
-    container(content)
-        .padding(theme::S1)
-        .style(theme::bar)
-        .into()
+    let user = app.auth.jellyfin_user.as_deref();
+    let key = user.map(|user| {
+        let server = app.auth.jellyfin_url.as_deref().unwrap_or_default();
+        ImageKey::Avatar(format!("{user}@{server}"))
+    });
+    let name = user.or(app.auth.anilist_user.as_deref()).unwrap_or("?");
+    button(ui::avatar(
+        &app.images,
+        key,
+        name,
+        AVATAR,
+        Message::WantImage,
+    ))
+    .padding(3)
+    .style(theme::ringed(app.menu || app.page == Page::Settings))
+    .on_press(Message::ToggleMenu)
+    .into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -213,19 +197,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// Whether a service is connected: its dot in colour, or its name struck out.
 fn login<'a>(service: &'a str, user: Option<&'a str>, cord: Color) -> Element<'a, Message> {
-    let dot = if user.is_some() { cord } else { theme::TEXT_3 };
-    row![
+    let connected = user.is_some();
+    let (dot, words) = if connected {
+        (cord, theme::TEXT_2)
+    } else {
+        (theme::alpha(theme::TEXT_3, 0.5), theme::TEXT_3)
+    };
+    let name = rich_text([span::<(), _>(service).strikethrough(!connected)])
+        .size(theme::T_LABEL)
+        .color(words);
+    let line = row![
         container(Space::new())
-            .width(8)
-            .height(8)
+            .width(7)
+            .height(7)
             .style(theme::solid(dot, theme::PILL)),
-        text(service).size(theme::T_SMALL).width(Fill),
-        ui::muted(ui::ellipsize(user.unwrap_or("Not connected"), 20)),
+        name,
     ]
-    .spacing(theme::S2)
-    .align_y(Center)
-    .into()
+    .spacing(6)
+    .align_y(Center);
+    ui::with_tip(line, user.unwrap_or("Not connected"))
 }
 
 /// The open account menu. A click anywhere else closes it.
@@ -247,25 +239,38 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
         .style(theme::row_button)
         .on_press(message)
     };
-    let logins = column![
+    let logins = row![
         login("Jellyfin", app.auth.jellyfin_user.as_deref(), theme::WATCH),
-        login("AniList", app.auth.anilist_user.as_deref(), theme::TRACK),
+        ui::spacer(),
+        login(
+            "AniList",
+            app.auth.anilist_logged_in.then(|| app
+                .auth
+                .anilist_user
+                .as_deref()
+                .unwrap_or("Connected")),
+            theme::TRACK
+        ),
+        ui::spacer(),
         login(
             "Kura",
             app.auth.kura.as_ref().map(|account| account.name.as_str()),
             theme::KURA
         ),
-    ]
-    .spacing(theme::S2)
-    .padding([theme::S2, theme::S3]);
-    let version = text(format!("v{VERSION} · {COMMIT}"))
-        .size(theme::T_CAPTION)
-        .font(theme::MONO)
-        .color(theme::TEXT_3);
+    ];
+    let build = |value: String| {
+        text(value)
+            .size(theme::T_CAPTION)
+            .font(theme::MONO)
+            .color(theme::TEXT_3)
+    };
+    let build = row![
+        build(format!("v{VERSION}")),
+        ui::spacer(),
+        build(COMMIT.to_owned())
+    ];
     let card = container(
         column![
-            logins,
-            ui::divider(),
             entry(
                 Icon::Settings,
                 "Settings",
@@ -279,7 +284,9 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
             ),
             entry(Icon::Question, "Keyboard shortcuts", Message::ToggleHelp),
             ui::divider(),
-            container(version).padding([theme::S1, theme::S3]),
+            container(logins).padding([theme::S2, theme::S3]),
+            ui::divider(),
+            container(build).padding([theme::S1, theme::S3]),
         ]
         .spacing(theme::S1),
     )

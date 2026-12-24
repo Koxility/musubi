@@ -11,7 +11,7 @@ use musubi_core::domain::ListStatus;
 // Surfaces, from back to front.
 /// The page.
 pub const BG: Color = Color::from_rgb8(0x0a, 0x0a, 0x0a);
-/// One step lighter: the sidebar, cards, inputs, dialogs.
+/// One step lighter: cards, inputs, dialogs.
 pub const SURFACE: Color = Color::from_rgb8(0x14, 0x14, 0x14);
 /// Hovered and selected things, and fills inside a surface.
 pub const HOVER: Color = Color::from_rgb8(0x1c, 0x1c, 0x1c);
@@ -93,7 +93,7 @@ pub const fn alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
 }
 
-/// The colour of a list status, the same everywhere: sidebar, rows, statistics.
+/// The colour of a list status, the same everywhere: chips, rows, statistics.
 pub fn status_color(status: ListStatus) -> Color {
     match status {
         ListStatus::Current => TRACK,

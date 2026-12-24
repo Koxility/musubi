@@ -82,6 +82,18 @@ pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Sty
     }
 }
 
+/// Round picture that is a button, with a ring around it while it is active.
+pub fn ringed(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let ring = match (active, status) {
+            (true, _) => alpha(TEXT, 0.7),
+            (false, button::Status::Hovered | button::Status::Pressed) => alpha(TEXT, 0.4),
+            _ => alpha(TEXT, 0.14),
+        };
+        flat(alpha(BG, 0.6), TEXT, outlined(ring, PILL))
+    }
+}
+
 /// A picture that is a button.
 pub fn bare(_: &Theme, _: button::Status) -> button::Style {
     flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
@@ -393,7 +405,7 @@ pub fn row_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Entry in the sidebar.
+/// Entry of a list with one active row.
 pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match (active, status) {
         (true, _) => flat(HOVER, TEXT, rounded(RADIUS)),

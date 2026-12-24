@@ -471,6 +471,15 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         })
         .mount(&server).await;
     Mock::given(method("GET"))
+        .and(path("/UserImage"))
+        .respond_with(|_: &Request| {
+            ResponseTemplate::new(200)
+                .insert_header("Content-Type", "image/png")
+                .set_body_bytes(artwork("a demo user", 160, 160))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
         .and(path_regex("^/Items/[^/]+/Images/[A-Za-z]+$"))
         .respond_with(image_response)
         .mount(&server)

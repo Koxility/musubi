@@ -650,22 +650,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Storage => storage_view(app),
     };
     let body = column![
-        ui::page_header(
-            "Downloads",
-            Some(
-                "Movies and episodes from your Jellyfin library, kept on this computer to \
-                 watch offline."
-                    .to_owned()
-            ),
-            actions,
-        ),
-        column![tabs, ui::divider()],
+        ui::page_bar(tabs, actions),
         content,
         Space::new().height(theme::S4),
     ]
     .spacing(theme::S5)
     .padding(iced::Padding {
-        top: theme::S5,
+        top: theme::S2,
         right: ui::PAGE_PADDING,
         bottom: theme::S6,
         left: ui::PAGE_PADDING,

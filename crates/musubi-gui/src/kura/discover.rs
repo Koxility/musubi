@@ -9,7 +9,8 @@ use crate::app::App;
 use crate::icons::Icon;
 use crate::{theme, ui};
 
-const COVER: (f32, f32) = (156.0, 234.0);
+/// Narrowest cover; the cards of a line share its width.
+const COVER_MIN: f32 = 156.0;
 const PREVIEW: (f32, f32) = (190.0, 285.0);
 const THUMB: (f32, f32) = (34.0, 48.0);
 /// Width of the search field and its suggestions.
@@ -210,7 +211,7 @@ fn releases(list: &[KuraRelease]) -> Element<'_, Msg> {
     .into()
 }
 
-fn cover_card<'a>(app: &'a App, title: &'a KuraTitle) -> Element<'a, Msg> {
+fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32) -> Element<'a, Msg> {
     let below = if title.downloaded {
         in_library()
     } else {
@@ -221,17 +222,17 @@ fn cover_card<'a>(app: &'a App, title: &'a KuraTitle) -> Element<'a, Msg> {
             ui::picture(
                 &app.images,
                 app.kura.cover_of(title),
-                COVER.0,
-                COVER.1,
+                width,
+                (width * 1.5).floor(),
                 want
             ),
-            text(ui::ellipsize(&title.title, 21))
+            text(ui::ellipsize(&title.title, (width / 7.4) as usize))
                 .size(theme::T_SMALL)
                 .font(theme::MEDIUM),
             below,
         ]
         .spacing(theme::S1)
-        .width(COVER.0),
+        .width(width),
     )
     .padding(ui::CARD_INSET)
     .style(theme::card_button)
@@ -242,9 +243,9 @@ fn cover_card<'a>(app: &'a App, title: &'a KuraTitle) -> Element<'a, Msg> {
 /// Two rows of covers, however wide the window is.
 fn covers<'a>(app: &'a App, titles: &'a [KuraTitle]) -> Element<'a, Msg> {
     responsive(move |size| {
-        let fits = ui::card_columns(size.width, COVER.0) * 2;
-        let cards = titles.iter().take(fits).map(|t| cover_card(app, t));
-        ui::card_grid(size.width, COVER.0, cards.collect())
+        let (columns, width) = ui::fit(size.width, COVER_MIN, ui::CARD_INSET, theme::S1);
+        let shown = titles.iter().take(columns * 2);
+        ui::card_grid(columns, shown.map(|t| cover_card(app, t, width)).collect())
     })
     .height(Shrink)
     .into()

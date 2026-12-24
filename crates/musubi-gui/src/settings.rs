@@ -3,7 +3,7 @@
 use iced::widget::{Column, column, container, responsive, row, slider, text};
 use iced::{Center, Element, Fill, Shrink, Task};
 use musubi_core::domain::{KuraAccount, SegmentKind};
-use musubi_core::{Config, PlayerConfig, SkipMode};
+use musubi_core::{Config, PlayerConfig, Service, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
@@ -24,6 +24,8 @@ pub struct State {
     api_key: String,
     kura_url: String,
     kura_key: String,
+    /// The connected account whose login is being changed.
+    changing: Option<Service>,
     /// The Kura key is being checked.
     kura_busy: bool,
     quick: quick_connect::State,
@@ -100,6 +102,8 @@ pub enum Edit {
 #[derive(Debug, Clone)]
 pub enum Msg {
     Edit(Edit),
+    /// Shows the login of a connected account again, or puts it away.
+    Change(Option<Service>),
     LoginJellyfin,
     Quick(quick_connect::Msg),
     AniList(anilist_login::Msg),
@@ -143,6 +147,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
             }
         }
+        Msg::Change(service) => app.settings.changing = service,
         Msg::LoginJellyfin => {
             let s = &mut app.settings;
             if s.url.trim().is_empty() || s.user.trim().is_empty() {
@@ -236,6 +241,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.report(result);
         }
         Msg::LoggedIn(Ok(name)) => {
+            app.settings.changing = None;
             app.toast(format!("Done: {name}"), true);
             return app.after_auth_change();
         }
@@ -270,6 +276,7 @@ fn kura_changed(app: &mut App) {
     app.config = app.core.config();
     app.settings.kura_url = app.config.kura.url.clone().unwrap_or_default();
     app.settings.kura_key.clear();
+    app.settings.changing = None;
     app.kura.reset();
 }
 
@@ -297,6 +304,35 @@ fn service_head<'a>(
     .spacing(theme::S3)
     .align_y(Center)
     .into()
+}
+
+/// A connected account needs no form, only what can be done with it.
+fn connected<'a>(head: Element<'a, Msg>, service: Service, log_out: Msg) -> Element<'a, Msg> {
+    let leave = if service == Service::Kura {
+        "Disconnect"
+    } else {
+        "Log out"
+    };
+    column![
+        head,
+        row![
+            ui::secondary("Change login", Msg::Change(Some(service))),
+            ui::quiet(leave, log_out),
+        ]
+        .spacing(theme::S2),
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+/// Whether the card of this account shows its form.
+fn shows_form(s: &State, service: Service, is_connected: bool) -> bool {
+    !is_connected || s.changing == Some(service)
+}
+
+/// Puts the form of a connected account away again.
+fn keep<'a>(is_connected: bool) -> Option<Element<'a, Msg>> {
+    is_connected.then(|| ui::quiet("Cancel", Msg::Change(None)))
 }
 
 fn half<'a>(field: Element<'a, Msg>) -> Element<'a, Msg> {
@@ -395,13 +431,18 @@ fn about(app: &App) -> Element<'_, Message> {
 fn jellyfin(app: &App) -> Element<'_, Msg> {
     let s = &app.settings;
     let edit = |wrap: fn(String) -> Edit| move |v: String| Msg::Edit(wrap(v));
+    let is_connected = app.auth.jellyfin_user.is_some();
+    let head = service_head(
+        "Jellyfin",
+        is_connected,
+        setup::jellyfin_status(&app.auth),
+        theme::WATCH,
+    );
+    if !shows_form(s, Service::Jellyfin, is_connected) {
+        return connected(head, Service::Jellyfin, Msg::LogoutJellyfin);
+    }
     column![
-        service_head(
-            "Jellyfin",
-            app.auth.jellyfin_user.is_some(),
-            setup::jellyfin_status(&app.auth),
-            theme::WATCH
-        ),
+        head,
         ui::field("Server URL", &s.url, edit(Edit::Url)),
         row![
             half(ui::field("Username", &s.user, edit(Edit::User))),
@@ -419,12 +460,10 @@ fn jellyfin(app: &App) -> Element<'_, Msg> {
             edit(Edit::ApiKey),
             None
         ),
-        row![
-            ui::primary("Log in to Jellyfin", Msg::LoginJellyfin),
-            ui::quiet("Log out", Msg::LogoutJellyfin),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center),
+        row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin),]
+            .push(keep(is_connected))
+            .spacing(theme::S2)
+            .align_y(Center),
         quick_connect::view(&s.quick).map(Msg::Quick),
     ]
     .spacing(theme::S3)
@@ -432,16 +471,21 @@ fn jellyfin(app: &App) -> Element<'_, Msg> {
 }
 
 fn anilist(app: &App) -> Element<'_, Msg> {
+    let is_connected = app.auth.anilist_logged_in;
+    let head = service_head(
+        "AniList",
+        is_connected,
+        setup::anilist_status(&app.auth),
+        theme::TRACK,
+    );
+    if !shows_form(&app.settings, Service::AniList, is_connected) {
+        return connected(head, Service::AniList, Msg::LogoutAniList);
+    }
     column![
-        service_head(
-            "AniList",
-            app.auth.anilist_logged_in,
-            setup::anilist_status(&app.auth),
-            theme::TRACK
-        ),
+        head,
         anilist_login::view(&app.settings.anilist, app.auth.anilist_logged_in).map(Msg::AniList),
-        row![ui::quiet("Log out", Msg::LogoutAniList)],
     ]
+    .push(keep(is_connected))
     .spacing(theme::S3)
     .into()
 }
@@ -460,8 +504,12 @@ fn kura(app: &App) -> Element<'_, Msg> {
     } else {
         ui::primary("Connect to Kura", Msg::ConnectKura)
     };
+    let head = service_head("Kura", account.is_some(), status, theme::KURA);
+    if !shows_form(s, Service::Kura, account.is_some()) {
+        return connected(head, Service::Kura, Msg::DisconnectKura);
+    }
     column![
-        service_head("Kura", account.is_some(), status, theme::KURA),
+        head,
         ui::muted(
             "Adds an area with Discover, Calendar and Requests. Create the key in Kura under \
              Settings → User → API keys."
@@ -474,7 +522,7 @@ fn kura(app: &App) -> Element<'_, Msg> {
             Some(Msg::ConnectKura)
         ),
         row![action]
-            .push(account.map(|_| ui::quiet("Disconnect", Msg::DisconnectKura)))
+            .push(keep(account.is_some()))
             .spacing(theme::S2)
             .align_y(Center),
     ]
@@ -579,13 +627,13 @@ fn stacked(parts: Vec<Element<'_, Msg>>) -> Column<'_, Msg> {
     column(parts.into_iter().map(ui::card)).spacing(theme::S4)
 }
 
-/// The cards: accounts on the left, preferences on the right, or all in one column when the
-/// window is narrow.
+/// The cards: accounts and the background on the left, watching on the right, or all in one
+/// column when the window is narrow.
 fn cards(app: &App) -> Element<'_, Msg> {
     responsive(move |size| {
         let s = &app.settings;
-        let accounts = stacked(vec![jellyfin(app), anilist(app), kura(app)]);
-        let preferences = stacked(vec![sync(s), player(s), notifications(s), background(s)]);
+        let accounts = stacked(vec![jellyfin(app), anilist(app), kura(app), background(s)]);
+        let preferences = stacked(vec![sync(s), player(s), notifications(s)]);
         if size.width >= TWO_COLUMNS {
             row![accounts.width(Fill), preferences.width(Fill)]
                 .spacing(theme::S4)

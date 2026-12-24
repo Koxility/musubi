@@ -1,6 +1,6 @@
 //! When new episodes come out: a week from today, one day at a time.
 
-use iced::widget::{button, column, responsive, row, text};
+use iced::widget::{button, column, container, responsive, row, text};
 use iced::{Center, Element, Fill, Shrink};
 use musubi_core::domain::{CalendarCard, KuraSite, KuraTitle, kura_episode_code};
 
@@ -10,15 +10,16 @@ use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{theme, ui};
 
-const COVER: (f32, f32) = (156.0, 234.0);
+/// Narrowest cover; the cards of a line share its width.
+const COVER_MIN: f32 = 156.0;
 
-fn card<'a>(app: &'a App, card: CalendarCard) -> Element<'a, Msg> {
+fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
     let entry = card.entry;
     let cover = ui::picture(
         &app.images,
         entry.cover_url.clone().map(ImageKey::Kura),
-        COVER.0,
-        COVER.1,
+        width,
+        (width * 1.5).floor(),
         want,
     );
     let out: Element<'a, Msg> = if entry.online {
@@ -50,13 +51,13 @@ fn card<'a>(app: &'a App, card: CalendarCard) -> Element<'a, Msg> {
         column![
             cover,
             when,
-            text(ui::ellipsize(&title.title, 21))
+            text(ui::ellipsize(&title.title, (width / 7.4) as usize))
                 .size(theme::T_SMALL)
                 .font(theme::MEDIUM),
             languages(card.languages),
         ]
         .spacing(theme::S2)
-        .width(COVER.0),
+        .width(width),
     )
     .padding(ui::CARD_INSET)
     .style(theme::card_button)
@@ -66,12 +67,9 @@ fn card<'a>(app: &'a App, card: CalendarCard) -> Element<'a, Msg> {
 
 pub fn view(app: &App) -> Element<'_, Msg> {
     let state = &app.kura;
-    let hint = "New episodes on AniWorld. Times are approximate and in German time.";
-    let mut header =
-        column![ui::page_header("Calendar", Some(hint.to_owned()), vec![])].spacing(theme::S4);
     let Some((days, _)) = &state.calendar else {
         let error = state.calendar_error.as_deref();
-        return page(header.into(), note(error, "Loading the calendar…"));
+        return page(ui::spacer().into(), note(error, "Loading the calendar…"));
     };
     if days.is_empty() {
         let empty = ui::empty_state(
@@ -79,7 +77,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
             "No calendar",
             "Only AniWorld has one, and it is switched off on your Kura server.",
         );
-        return page(header.into(), empty);
+        return page(ui::spacer().into(), empty);
     }
     let tabs = days.iter().enumerate().map(|(index, day)| {
         let name = if day.today {
@@ -89,10 +87,14 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         };
         (name.to_owned(), index == state.day, Msg::Day(index))
     });
-    header = header.push(column![ui::tabs(tabs, theme::KURA), ui::divider()]);
+    let hint = "AniWorld, times are approximate and in German time";
+    let header = ui::page_bar(
+        ui::tabs(tabs, theme::KURA),
+        vec![container(ui::muted(hint)).into()],
+    );
 
     let Some(day) = days.get(state.day) else {
-        return page(header.into(), note(None, ""));
+        return page(header, note(None, ""));
     };
     let mut cards = day.cards();
     cards.sort_by(|a, b| a.entry.time.cmp(&b.entry.time));
@@ -101,8 +103,9 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         inset(ui::muted("Nothing announced for this day."))
     } else {
         responsive(move |size| {
-            let cards = cards.iter().map(|c| card(app, c.clone())).collect();
-            ui::card_grid(size.width, COVER.0, cards)
+            let (columns, width) = ui::fit(size.width, COVER_MIN, ui::CARD_INSET, theme::S1);
+            let cards = cards.iter().map(|c| card(app, c.clone(), width));
+            ui::card_grid(columns, cards.collect())
         })
         .height(Shrink)
         .into()
@@ -114,7 +117,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     .spacing(theme::S3)
     .align_y(Center);
     page(
-        header.into(),
+        header,
         ui::scroll(padded_grids(
             column![inset(heading), content]
                 .spacing(theme::S3)

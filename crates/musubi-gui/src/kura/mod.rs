@@ -6,7 +6,7 @@ mod discover;
 mod requests;
 mod title;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use iced::widget::{Row, column, container, row, text};
@@ -69,6 +69,8 @@ pub struct State {
     polling: bool,
     polled_at: i64,
     title: Option<title::State>,
+    /// Titles whose page was already asked for, so a failing one is not asked again and again.
+    looked_up: HashSet<SeriesKey>,
 }
 
 impl State {
@@ -91,6 +93,12 @@ impl State {
         self.suggestions.clear();
         self.typed += 1;
         had
+    }
+
+    /// The cover of a title that is only known by its place on the site.
+    fn listed_cover(&self, site: &KuraSite, slug: &str) -> Option<ImageKey> {
+        let series = self.series.get(&(site.clone(), slug.to_owned()))?;
+        series.summary.cover_url.clone().map(ImageKey::Kura)
     }
 
     fn cover_of<'a>(&'a self, title: &'a KuraTitle) -> Option<ImageKey> {
@@ -342,6 +350,7 @@ fn loaded(app: &mut App, answer: Loaded) -> Task<Message> {
                     state.requests = Some(requests);
                     state.queue = Some(queue);
                     state.poll_error = None;
+                    return look_up_listed(app);
                 }
                 Err(error) => state.poll_error = Some(error),
             }
@@ -376,6 +385,30 @@ fn loaded(app: &mut App, answer: Loaded) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// Covers looked up for the requests and the queue at most.
+const LISTED: usize = 30;
+
+/// Reads the pages of requested and queued titles once: only those have their covers.
+fn look_up_listed(app: &mut App) -> Task<Message> {
+    let state = &app.kura;
+    let requests = state.requests.iter().flatten();
+    let requested = requests
+        .filter(|r| r.matched)
+        .map(|r| (r.site.clone(), r.slug.clone()));
+    let queue = state.queue.as_ref().map(KuraQueue::titles);
+    let queued = queue.into_iter().flatten().map(|t| (t.site, t.slug));
+    let mut keys: Vec<SeriesKey> = Vec::new();
+    for key in queued.chain(requested) {
+        let known = state.series.contains_key(&key) || state.looked_up.contains(&key);
+        if !known && !keys.contains(&key) && state.looked_up.len() + keys.len() < LISTED {
+            keys.push(key);
+        }
+    }
+    app.kura.looked_up.extend(keys.iter().cloned());
+    let app = &*app;
+    Task::batch(keys.into_iter().map(|key| load_series(app, key)))
 }
 
 /// Reads the pages of the suggestions: the full list of a site has no covers.
@@ -485,7 +518,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 fn page<'a>(header: Element<'a, Msg>, content: Element<'a, Msg>) -> Element<'a, Msg> {
     column![
         container(header).padding(iced::Padding {
-            top: theme::S5,
+            top: theme::S2,
             right: ui::PAGE_PADDING,
             bottom: theme::S4,
             left: ui::PAGE_PADDING,

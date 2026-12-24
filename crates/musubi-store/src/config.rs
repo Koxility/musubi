@@ -241,8 +241,6 @@ pub struct UiConfig {
     pub library: ViewConfig,
     /// The AniList lists. They start as a list, because that view shows score and notes.
     pub anilist: ViewConfig,
-    /// The navigation rail is hidden; only its menu button stays.
-    pub sidebar_collapsed: bool,
     /// Closing the window leaves Musubi running in the tray.
     pub keep_running: bool,
     /// The user was told about that once.
@@ -260,7 +258,6 @@ impl Default for UiConfig {
                 mode: ViewMode::List,
                 size: ViewSize::Medium,
             },
-            sidebar_collapsed: false,
             keep_running: true,
             background_explained: false,
             last_seen_version: None,

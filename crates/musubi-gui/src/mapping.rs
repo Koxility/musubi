@@ -2,13 +2,14 @@
 
 use std::fmt;
 
-use iced::widget::{Column, column, container, pick_list, row, text, text_input};
+use iced::widget::{Column, column, container, pick_list, responsive, row, text, text_input};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::domain::{LibraryItem, Mapping, MappingSource, Media, MediaKind};
 use musubi_core::{ReviewCandidate, ReviewItem};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
+use crate::images::ImageKey;
 use crate::{library, theme, ui};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -137,6 +138,7 @@ pub enum FormEdit {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    WantImage(ImageKey),
     Loaded(Result<(Vec<ReviewItem>, Vec<Mapping>), String>),
     MatchAgain,
     OpenChange(Box<LibraryItem>, Option<u32>),
@@ -252,6 +254,7 @@ fn use_media(app: &mut App, media: i64) -> Task<Message> {
 pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     let core = app.core.clone();
     match msg {
+        Msg::WantImage(key) => return app.want_image(key),
         Msg::Loaded(Ok((reviews, mappings))) => {
             app.mapping.reviews = reviews;
             app.mapping.mappings = mappings;
@@ -430,7 +433,7 @@ fn season_line<'a>(
         text(season_label(season))
             .size(theme::T_SMALL)
             .font(theme::MEDIUM)
-            .width(90)
+            .width(74)
     ]
     .spacing(theme::S2)
     .align_y(Center);
@@ -469,11 +472,18 @@ fn season_line<'a>(
             "Remove this match",
             theme::quiet,
         ))
-        .padding(iced::padding::left(30))
         .into()
 }
 
-/// Karte eines Titels mit einer Zeile je zugeordneter Staffel.
+/// Poster of a title from the library.
+fn poster<'a>(app: &'a App, item: Option<&LibraryItem>, size: (f32, f32)) -> Element<'a, Msg> {
+    let key = item
+        .filter(|item| item.has_poster)
+        .map(|item| ImageKey::Poster(item.id.clone()));
+    ui::picture(&app.images, key, size.0, size.1, Msg::WantImage)
+}
+
+/// Card of a title with a line for every matched season.
 fn mapped_title<'a>(app: &'a App, id: &'a str, mappings: Vec<&'a Mapping>) -> Element<'a, Msg> {
     let item = item_for(app, id);
     let name = item.map_or(id, |i| i.name.as_str());
@@ -509,45 +519,44 @@ fn mapped_title<'a>(app: &'a App, id: &'a str, mappings: Vec<&'a Mapping>) -> El
             Msg::OpenChange(Box::new(item.clone()), None),
         ));
     }
-    container(column![heading, column(lines).spacing(theme::S1)].spacing(theme::S2))
-        .padding([theme::S3, theme::S2])
-        .into()
+    ui::card(
+        row![
+            poster(app, item, (72.0, 108.0)),
+            column![heading, column(lines).spacing(theme::S1)]
+                .spacing(theme::S2)
+                .width(Fill),
+        ]
+        .spacing(theme::S4),
+    )
 }
 
-fn unmatched_row(item: &LibraryItem) -> Element<'_, Msg> {
-    row![
-        ui::icon(Icon::Link, 18.0, theme::TEXT_3),
-        text(ui::ellipsize(&item.name, 80))
-            .size(theme::T_BODY)
-            .font(theme::MEDIUM)
-            .width(Fill),
-        ui::secondary(
-            "Choose match…",
-            Msg::OpenChange(Box::new(item.clone()), None)
-        ),
-    ]
-    .spacing(theme::S3)
-    .padding([theme::S2, theme::S2])
-    .align_y(Center)
-    .into()
+fn unmatched_card<'a>(app: &'a App, item: &'a LibraryItem) -> Element<'a, Msg> {
+    ui::card(
+        row![
+            poster(app, Some(item), (44.0, 66.0)),
+            text(ui::ellipsize(&item.name, 48))
+                .size(theme::T_BODY)
+                .font(theme::MEDIUM)
+                .width(Fill),
+            ui::secondary(
+                "Choose match…",
+                Msg::OpenChange(Box::new(item.clone()), None)
+            ),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center),
+    )
 }
 
-fn group<'a>(rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(ui::divided(rows))
-        .padding([theme::S1, theme::S2])
-        .width(Fill)
-        .style(theme::surface)
-        .into()
-}
+/// Narrowest card of a matched title and of one without a match.
+const MATCHED_MIN: f32 = 620.0;
+const UNMATCHED_MIN: f32 = 400.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.mapping;
-    let mut body = column![ui::page_header(
-        "Mapping",
-        Some(
-            "Jellyfin titles are matched to AniList automatically. Fix a match here or on the title's page; unsure matches are not synced until you confirm them."
-                .to_owned()
-        ),
+    let hint = "Titles are matched on their own. Unsure matches wait for you before they sync.";
+    let mut body = column![ui::page_bar(
+        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
         vec![ui::tool(
             Icon::Sync,
             "Match again",
@@ -558,7 +567,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     )]
     .spacing(theme::S5)
     .padding(iced::Padding {
-        top: theme::S5,
+        top: theme::S2,
         right: ui::PAGE_PADDING,
         bottom: theme::S6,
         left: ui::PAGE_PADDING,
@@ -573,21 +582,26 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .align_y(Center),
         );
     }
-    let unmatched: Vec<Element<'_, Msg>> = app
+    let unmatched: Vec<&LibraryItem> = app
         .library
         .rows
         .iter()
         .filter(|r| r.mappings.is_empty())
-        .map(|r| unmatched_row(&r.item))
+        .map(|r| &r.item)
         .collect();
     if !unmatched.is_empty() {
         let count = unmatched.len();
+        let cards = responsive(move |size| {
+            let cards = unmatched.iter().map(|item| unmatched_card(app, item));
+            ui::columns(size.width, UNMATCHED_MIN, cards.collect())
+        })
+        .height(iced::Shrink);
         body = body.push(ui::section(
             ui::heading_count("Without a match", count),
-            group(unmatched),
+            cards,
         ));
     }
-    // Titel mit unsicheren Staffeln zuerst, sonst in der Reihenfolge der Datenbank.
+    // Titles with unsure seasons first, then in the order of the database.
     let mut titles: Vec<(&str, Vec<&Mapping>)> = Vec::new();
     for mapping in &state.mappings {
         match titles.iter_mut().find(|(id, _)| *id == mapping.jellyfin_id) {
@@ -596,15 +610,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
     }
     titles.sort_by_key(|(_, list)| !list.iter().any(|m| m.source == MappingSource::Guess));
-    let mapped: Vec<Element<'_, Msg>> = titles
-        .into_iter()
-        .map(|(id, list)| mapped_title(app, id, list))
-        .collect();
-    let count = mapped.len();
-    let matched: Element<'_, Msg> = if mapped.is_empty() {
+    let count = titles.len();
+    let matched: Element<'_, Msg> = if titles.is_empty() {
         ui::muted("Nothing matched yet. Matches appear here once both services are connected.")
     } else {
-        group(mapped)
+        responsive(move |size| {
+            let cards = titles
+                .iter()
+                .map(|(id, list)| mapped_title(app, id, list.clone()));
+            ui::columns(size.width, MATCHED_MIN, cards.collect())
+        })
+        .height(iced::Shrink)
+        .into()
     };
     body = body.push(ui::section(
         ui::heading_count("Matched titles", count),

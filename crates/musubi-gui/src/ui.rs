@@ -568,6 +568,46 @@ pub fn picture<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Round picture of a user, or their initial while there is none.
+pub fn avatar<'a, M: Clone + 'a>(
+    images: &'a ImageCache,
+    key: Option<ImageKey>,
+    name: &str,
+    size: f32,
+    want: fn(ImageKey) -> M,
+) -> Element<'a, M> {
+    let known = key.as_ref().and_then(|key| Some((images.get(key)?, key)));
+    let content: Element<'a, M> = match known {
+        Some((handle, key)) => image(handle.clone())
+            .opacity(images.opacity(key))
+            .width(size)
+            .height(size)
+            .content_fit(ContentFit::Cover)
+            .border_radius(theme::PILL)
+            .into(),
+        None => container(
+            text(name.chars().next().map_or_else(
+                || "?".to_owned(),
+                |initial| initial.to_uppercase().to_string(),
+            ))
+            .size(size * 0.45)
+            .font(theme::SEMIBOLD)
+            .color(theme::BG),
+        )
+        .center_x(size)
+        .center_y(size)
+        .style(theme::solid(theme::TEXT, theme::PILL))
+        .into(),
+    };
+    match key {
+        Some(key) => sensor(content)
+            .key(key.clone())
+            .on_show(move |_| want(key.clone()))
+            .into(),
+        None => content,
+    }
+}
+
 /// The name of a title: its own lettering if the server has it, else large text.
 pub fn title_art<'a, M: Clone + 'a>(
     images: &'a ImageCache,
@@ -819,22 +859,54 @@ pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
         .into()
 }
 
+/// Top of a page that the bar already names: its tabs or a line about it on the left, its
+/// actions on the right.
+pub fn page_bar<'a, M: 'a>(
+    left: impl Into<Element<'a, M>>,
+    actions: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    column![
+        row![
+            container(left).width(Fill),
+            container(row(actions).spacing(S2).align_y(Center)).padding(iced::padding::bottom(S2)),
+        ]
+        .spacing(S4)
+        .align_y(iced::Bottom),
+        divider(),
+    ]
+    .into()
+}
+
+/// How many covers of at least `min` width fit, each with `inset` around it and `gap`
+/// between, and how wide they get when they share the whole line.
+pub fn fit(available: f32, min: f32, inset: f32, gap: f32) -> (usize, f32) {
+    let card = min + 2.0 * inset;
+    let columns = (((available + gap) / (card + gap)).floor() as usize).max(1);
+    let line = available - gap * (columns - 1) as f32;
+    (columns, (line / columns as f32 - 2.0 * inset).floor())
+}
+
+/// Lays cards side by side in as many equal columns as `min` allows.
+pub fn columns<'a, M: 'a>(available: f32, min: f32, items: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let count = (((available + S3) / (min + S3)).floor() as usize).max(1);
+    let mut lines = Column::new().spacing(S3);
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let mut line = Row::new().spacing(S3);
+        for _ in 0..count {
+            line =
+                line.push(container(items.next().unwrap_or_else(|| spacer().into())).width(Fill));
+        }
+        lines = lines.push(line);
+    }
+    lines.into()
+}
+
 /// Inset of a clickable cover card, so its hover surface has an edge.
 pub const CARD_INSET: f32 = S2;
 
-/// How many cards with a cover of this width fit next to each other.
-pub fn card_columns(available: f32, cover: f32) -> usize {
-    let card = cover + 2.0 * CARD_INSET;
-    (((available + S1) / (card + S1)).floor() as usize).max(1)
-}
-
 /// Rows of cover cards.
-pub fn card_grid<'a, M: 'a>(
-    available: f32,
-    cover: f32,
-    cards: Vec<Element<'a, M>>,
-) -> Element<'a, M> {
-    let columns = card_columns(available, cover);
+pub fn card_grid<'a, M: 'a>(columns: usize, cards: Vec<Element<'a, M>>) -> Element<'a, M> {
     let mut lines = Column::new().spacing(S2);
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
@@ -997,6 +1069,17 @@ pub fn perform<T: Send + 'static, M: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covers_share_the_line_and_never_shrink() {
+        for width in [300.0_f32, 700.0, 1331.0, 2500.0] {
+            let (columns, cover) = fit(width, 156.0, 8.0, 4.0);
+            assert!(cover >= 155.0, "{cover} at {width}");
+            let used = columns as f32 * (cover + 16.0) + (columns - 1) as f32 * 4.0;
+            assert!(used <= width && width - used < columns as f32 + 1.0);
+        }
+        assert_eq!(fit(50.0, 156.0, 8.0, 4.0).0, 1);
+    }
 
     #[test]
     fn countdown_picks_the_two_largest_units() {

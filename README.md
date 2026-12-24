@@ -163,17 +163,19 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
 | **Settings** | Accounts, sync and playback options, and updates |
 
+The bar at the top has four areas: *Home*, *Library*, *AniList* and, with a server connected, *Kura*. The pages of the current area stand at the left of the bar, or below it in a narrow window. Your Jellyfin picture at the right opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
+
 Library and AniList have a view switch at the top right: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel, the arrows in the row header or the thin bar below the cards.
 
 ### Kura
 
-With your own [Kura](https://github.com/Koxility/kura) server you can ask for new titles from within Musubi. Create an API key in Kura under *Settings → User → API keys*, then enter Kura's address and the key in Musubi's *Settings*. *Discover*, *Calendar* and *Requests* then appear in the sidebar.
+With your own [Kura](https://github.com/Koxility/kura) server you can ask for new titles from within Musubi. Create an API key in Kura under *Settings → User → API keys*, then enter Kura's address and the key in Musubi's *Settings*. The bar at the top then has a *Kura* area with *Discover*, *Calendar* and *Requests*.
 
 With a user's key, a title you pick becomes a request that an admin of the server decides on. With an admin's key it goes straight into the download queue, and you can accept or reject the requests of others.
 
 ### Updates
 
-Musubi checks GitHub for a newer release every time it starts. When one is out, a small blue **Update** pill appears under the version number in the sidebar, and the **Update** button at the bottom of *Settings* turns blue; otherwise that button is greyed out. What the button does depends on how Musubi was installed:
+Musubi checks GitHub for a newer release every time it starts. When one is out, a small blue **Update** pill appears next to your picture at the top right, and the **Update** button at the bottom of *Settings* turns blue; otherwise that button is greyed out. What the button does depends on how Musubi was installed:
 
 | Installed with | The button |
 |---|---|
@@ -215,7 +217,6 @@ Under *Settings → Background* you can switch this off, or let Musubi start wit
 |---|---|
 | `Ctrl+1` … `Ctrl+9` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Downloads, Discover (with Kura) |
 | `Ctrl+R` | Refresh |
-| `Ctrl+B` | Show or hide the sidebar |
 | `Esc` | Close a dialog, the detail page or the player |
 | `Space` / `Ctrl+P` | Play / pause |
 | `←` / `→` | Seek 10 s (in the player) |
@@ -304,7 +305,7 @@ size = "medium"
 ## Troubleshooting
 
 - **"GStreamer is not available" at startup, or a title does not play.** Install GStreamer and its plugin sets as shown under [Installation](#installation); the Arch packages pull them in. Everything except playback works without them.
-- **The launcher starts an old version.** The bottom of the sidebar shows the version and git commit of the running build. If it is not the one you installed, the launcher entry points at another binary.
+- **The launcher starts an old version.** The menu behind your picture at the top right shows the version and git commit of the running build. If it is not the one you installed, the launcher entry points at another binary.
 - **AniList changes do not arrive.** They are queued while AniList is unreachable or rate-limited and sent later. The *Sync* page lists what is waiting.
 - **Something else.** Start Musubi with `MUSUBI_LOG=debug musubi` and look at the logs in `~/.local/state/musubi/`, then [open an issue](https://github.com/Koxility/musubi/issues).
 

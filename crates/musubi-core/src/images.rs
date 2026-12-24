@@ -56,6 +56,24 @@ impl Core {
         Ok(path)
     }
 
+    /// Path to the profile picture of the logged-in Jellyfin user. It is fetched every time,
+    /// so a new one shows after a restart; without the server the last copy is used.
+    pub async fn avatar(&self) -> Result<PathBuf> {
+        let session = self.require_jellyfin()?;
+        let path = self.image_path("jf-user", &session.user_id);
+        match session.client.avatar(&session.user_id).await {
+            Ok(bytes) => self.store_image(&path, &bytes).await?,
+            // The user has none, or removed it.
+            Err(error @ musubi_jellyfin::Error::Http { status: 404, .. }) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(error.into());
+            }
+            Err(error) if !path.exists() => return Err(error.into()),
+            Err(_) => {}
+        }
+        Ok(path)
+    }
+
     /// Path to the title picture of a Jellyfin item. Fails for items without one.
     pub async fn logo(&self, item_id: &str) -> Result<PathBuf> {
         let path = self.image_path("jf-logo", item_id);
