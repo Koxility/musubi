@@ -53,7 +53,16 @@ pub struct State {
     dragged: bool,
     /// A shelf easing towards its target and the distance it still has to go.
     glide: Option<(&'static str, f32)>,
+    /// How far the shelves have grown while the banner scrolls away, from 0 to 1.
+    grown: f32,
 }
+
+/// How much larger the shelves get once the banner scrolls away.
+const GROWTH: f32 = 0.25;
+/// They are done after this share of the window, well before the first one is in full view.
+const GROWN_AFTER: f32 = 0.33;
+/// Longest step they grow by at once, so they never jump after a pause.
+const FRAME: Duration = Duration::from_millis(34);
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -131,12 +140,45 @@ fn glide(app: &mut App, shelf: &'static str, distance: f32) -> Task<Message> {
     Task::none()
 }
 
-pub fn gliding(state: &State) -> bool {
-    state.glide.is_some()
+/// The size the shelves should have where the page stands now. Without a banner or with
+/// reduced motion there is only the large one.
+fn growth_wanted(app: &App) -> f32 {
+    if motion::reduced() || hero::picture(app).is_none() {
+        return 1.0;
+    }
+    (app.scroll_of(ui::PAGE_SCROLL) / (app.size.height * GROWN_AFTER)).clamp(0.0, 1.0)
 }
 
-/// Moves a gliding shelf on by one frame.
+/// Gives the shelves their size at once, for a page that is new on screen.
+pub fn settle(app: &mut App) {
+    app.home.grown = growth_wanted(app);
+}
+
+/// Whether a shelf moves or all of them grow.
+pub fn moving(app: &App) -> bool {
+    app.home.glide.is_some() || (app.page == Page::Home && app.home.grown != growth_wanted(app))
+}
+
+/// The next size on the way from `grown` to `wanted`.
+fn grow_step(grown: f32, wanted: f32, dt: Duration) -> f32 {
+    let next = grown + glide_step(wanted - grown, dt.min(FRAME));
+    if (wanted - next).abs() < 0.004 {
+        wanted
+    } else {
+        next
+    }
+}
+
+/// Width of a cover on a shelf right now.
+fn cover(app: &App) -> f32 {
+    ui::page_cover(app.size) * (1.0 + GROWTH * app.home.grown)
+}
+
+/// Moves a gliding shelf on by one frame, and the size of all of them.
 pub fn frame(app: &mut App, dt: Duration) -> Task<Message> {
+    if app.page == Page::Home {
+        app.home.grown = grow_step(app.home.grown, growth_wanted(app), dt);
+    }
     let Some((shelf, pending)) = app.home.glide else {
         return Task::none();
     };
@@ -315,7 +357,7 @@ fn picture_button<'a>(item: &ShelfItem, picture: Element<'a, Msg>) -> Element<'a
 }
 
 fn wide_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
-    let width = (ui::page_cover(app.size) * ui::WIDE / ui::COVER).floor();
+    let width = (cover(app) * ui::WIDE / ui::COVER).floor();
     let size = (width, (width * 9.0 / 16.0).floor());
     let fits = |font: f32| (width / (font * 0.56)) as usize;
     let picture = ui::picture(&app.images, Some(wide_image(item)), size.0, size.1, want);
@@ -341,7 +383,7 @@ fn wide_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
 }
 
 fn poster_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
-    let width = ui::page_cover(app.size);
+    let width = cover(app).floor();
     let size = (width, (width * 1.5).floor());
     let key = ImageKey::Poster(item.library_id.clone());
     let year = item.year.map(|y| y.to_string()).unwrap_or_default();
@@ -455,6 +497,24 @@ fn page(app: &App) -> Element<'_, Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelves_grow_smoothly_and_come_to_rest() {
+        let frame = Duration::from_millis(16);
+        for (from, to) in [(0.0_f32, 1.0_f32), (1.0, 0.0), (0.3, 0.6)] {
+            let mut grown = from;
+            let mut frames = 0;
+            while grown != to {
+                let next = grow_step(grown, to, frame);
+                assert!((next - to).abs() < (grown - to).abs());
+                grown = next;
+                frames += 1;
+            }
+            assert!((10..90).contains(&frames), "{frames}");
+        }
+        // A frame long after the last one is still a small step.
+        assert!(grow_step(0.0, 1.0, Duration::from_secs(9)) < 0.3);
+    }
 
     #[test]
     fn a_glide_starts_fast_settles_and_covers_its_distance() {

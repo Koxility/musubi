@@ -10,7 +10,7 @@ use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
 use musubi_core::domain::MediaKind;
-use musubi_core::{AuthStatus, Config, Core, CoreEvent, PlayerCommand, Service};
+use musubi_core::{AuthStatus, Config, Core, CoreEvent, PlayerCommand, Service, ViewConfig};
 use tokio::sync::broadcast;
 
 use crate::images::{ImageCache, ImageKey};
@@ -68,10 +68,11 @@ pub const NAVIGATION: [(Page, &str); 11] = [
     (Page::KuraRequests, "Requests"),
 ];
 
-const SHORTCUTS: [(&str, &str); 13] = [
+const SHORTCUTS: [(&str, &str); 14] = [
     ("Ctrl+F", "Search"),
     ("Ctrl+1 to 9", "Switch page"),
     ("Ctrl+R", "Refresh"),
+    ("Ctrl+Mouse wheel", "Library, AniList: size of the covers"),
     (
         "Space, Left / Right, F, M",
         "In the player: pause, seek, fullscreen, mute",
@@ -99,6 +100,8 @@ pub enum Message {
     Resized(iced::Size),
     /// The window came to the front, or something else did.
     Focused(bool),
+    /// Ctrl and the mouse wheel: 1 for larger covers, -1 for smaller ones.
+    Zoom(i32),
     /// The page moved under the bar.
     Scrolled(ui::Scrolled),
     /// A frame of a running animation.
@@ -397,7 +400,7 @@ impl App {
     /// Whether anything on screen is in motion. Frames are only requested meanwhile, so an
     /// idle window costs nothing.
     fn animating(&self) -> bool {
-        if home::gliding(&self.home) {
+        if home::moving(self) {
             return true;
         }
         !motion::reduced()
@@ -521,6 +524,7 @@ impl App {
         self.home.hero.stop();
         self.nav_generation += 1;
         self.view_changed();
+        home::settle(self);
         self.library.detail = None;
         self.anilist.close_modal();
         self.mapping.close_modal();
@@ -651,6 +655,53 @@ impl App {
         }
     }
 
+    /// Whether the page shows covers in a size the user picks.
+    fn zooms(&self) -> bool {
+        !self.shows_detail()
+            && match self.page {
+                Page::Library => true,
+                Page::AniList => self.auth.anilist_logged_in,
+                _ => false,
+            }
+    }
+
+    /// Picks the next size of covers and keeps the titles on screen where they are.
+    fn zoom(&mut self, step: i32) -> Task<Message> {
+        if !self.zooms() {
+            return Task::none();
+        }
+        let is_library = self.page == Page::Library;
+        let before = if is_library {
+            self.library.view
+        } else {
+            self.anilist.view
+        };
+        let after = ViewConfig {
+            size: before.size.step(step),
+            ..before
+        };
+        if after == before {
+            return Task::none();
+        }
+        let room = |app: &Self, view| {
+            if is_library {
+                library::room_per_title(app, view)
+            } else {
+                anilist::room_per_title(view)
+            }
+        };
+        let share = room(self, after) / room(self, before);
+        let task = if is_library {
+            library::update(self, library::Msg::View(after))
+        } else {
+            anilist::update(self, anilist::Msg::View(after))
+        };
+        if let Some(offset) = self.scroll.get_mut(ui::PAGE_SCROLL) {
+            offset.y *= share;
+        }
+        Task::batch([task, self.restore_scroll()])
+    }
+
     /// Whether the visible view has been there long enough for all its parts to have come in.
     pub fn settled(&self) -> bool {
         self.view_changed_at.elapsed() > Duration::from_millis(1500)
@@ -708,6 +759,7 @@ impl App {
             Message::ToggleMenu => self.menu = !self.menu,
             Message::Resized(size) => return window::resized(self, size),
             Message::Focused(focused) => self.focused = focused,
+            Message::Zoom(step) => return self.zoom(step),
             Message::Scrolled(to) => self.scrolled(to),
             Message::Frame(at) => {
                 let dt = at.saturating_duration_since(self.frame);
@@ -838,7 +890,8 @@ impl App {
                 .push(content)
                 .into()
         };
-        ui::remembered_scroll(ui::PAGE_SCROLL, page, Message::Scrolled)
+        let page = ui::remembered_scroll(ui::PAGE_SCROLL, page, Message::Scrolled);
+        motion::zoom(page, self.zooms().then_some(Message::Zoom))
     }
 
     fn page_content(&self) -> Element<'_, Message> {
@@ -948,7 +1001,7 @@ pub mod tests {
 
     use iced::advanced::widget::{Tree, tree};
     use musubi_core::domain::{ItemKind, LibraryItem};
-    use musubi_core::{CoreOptions, Paths};
+    use musubi_core::{CoreOptions, Paths, ViewSize};
 
     /// Any scroll area, to find those of a page by their tag.
     fn any_scroll() -> Element<'static, Message> {
@@ -1243,6 +1296,36 @@ pub mod tests {
         let epoch = app.view_epoch;
         let _ = app.update(Message::AniList(anilist::Msg::Tab(anilist::Tab::Anime)));
         assert_ne!(app.view_epoch, epoch, "the next list starts at the top");
+    }
+
+    #[tokio::test]
+    async fn the_wheel_picks_the_size_of_covers_and_keeps_the_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Library;
+        let at = |y| {
+            Message::Scrolled(ui::Scrolled {
+                id: ui::PAGE_SCROLL,
+                offset: AbsoluteOffset { x: 0.0, y },
+            })
+        };
+        let _ = app.update(at(4000.0));
+        let _ = app.update(Message::Zoom(1));
+        assert_eq!(app.library.view.size, ViewSize::Large);
+        assert_eq!(app.core.config().ui.library.size, ViewSize::Large);
+        assert!(app.scroll_of(ui::PAGE_SCROLL) > 4000.0, "larger covers");
+        let _ = app.update(Message::Zoom(1));
+        assert_eq!(app.library.view.size, ViewSize::Large, "the end");
+        let _ = app.update(Message::Zoom(-1));
+        assert!((app.scroll_of(ui::PAGE_SCROLL) - 4000.0).abs() < 1.0);
+
+        app.page = Page::Home;
+        let _ = app.update(Message::Zoom(-1));
+        assert_eq!(
+            app.library.view.size,
+            ViewSize::Medium,
+            "only where it counts"
+        );
     }
 
     #[tokio::test]

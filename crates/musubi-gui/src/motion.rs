@@ -16,7 +16,7 @@ use iced::advanced::{Clipboard, Shell, Widget, overlay};
 use iced::widget::image::Handle;
 use iced::{
     Border, Color, ContentFit, Element, Event, Length, Rectangle, Renderer, Size, Theme,
-    Transformation, Vector, mouse, window,
+    Transformation, Vector, keyboard, mouse, window,
 };
 
 use crate::theme;
@@ -123,11 +123,23 @@ fn redraw_time(event: &Event) -> Option<Instant> {
 }
 
 /// What the widgets of this module do with the element they wrap.
-trait Effect {
+trait Effect<M> {
     type State: Default + 'static;
 
+    /// Whether the effect keeps an event for itself, so the element never hears of it.
+    fn takes(
+        &self,
+        _state: &mut Self::State,
+        _event: &Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _shell: &mut Shell<'_, M>,
+    ) -> bool {
+        false
+    }
+
     /// Reacts to an event. Frames arrive as [`window::Event::RedrawRequested`].
-    fn update<M>(
+    fn update(
         &self,
         state: &mut Self::State,
         event: &Event,
@@ -152,7 +164,7 @@ struct Moving<'a, E, M> {
     content: Element<'a, M>,
 }
 
-impl<E: Effect, M> Widget<M, Theme, Renderer> for Moving<'_, E, M> {
+impl<M, E: Effect<M>> Widget<M, Theme, Renderer> for Moving<'_, E, M> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<E::State>()
     }
@@ -211,6 +223,10 @@ impl<E: Effect, M> Widget<M, Theme, Renderer> for Moving<'_, E, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        let state = tree.state.downcast_mut::<E::State>();
+        if self.effect.takes(state, event, layout, cursor, shell) {
+            return;
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -285,7 +301,7 @@ impl<E: Effect, M> Widget<M, Theme, Renderer> for Moving<'_, E, M> {
     }
 }
 
-impl<'a, E: Effect + 'a, M: 'a> From<Moving<'a, E, M>> for Element<'a, M> {
+impl<'a, M: 'a, E: Effect<M> + 'a> From<Moving<'a, E, M>> for Element<'a, M> {
     fn from(moving: Moving<'a, E, M>) -> Self {
         Self::new(moving)
     }
@@ -350,10 +366,10 @@ impl Entrance {
     }
 }
 
-impl Effect for Entrance {
+impl<M> Effect<M> for Entrance {
     type State = EntranceState;
 
-    fn update<M>(
+    fn update(
         &self,
         state: &mut EntranceState,
         event: &Event,
@@ -495,10 +511,10 @@ struct LiftState {
     now: Option<Instant>,
 }
 
-impl Effect for Lift {
+impl<M> Effect<M> for Lift {
     type State = LiftState;
 
-    fn update<M>(
+    fn update(
         &self,
         state: &mut LiftState,
         event: &Event,
@@ -550,6 +566,111 @@ pub fn lift<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     .into()
 }
 
+// Zoom ----------------------------------------------------------------------------------
+
+/// Pixels a touchpad has to move for one step.
+const ZOOM_PIXELS: f32 = 90.0;
+
+/// Ctrl and the mouse wheel over what it wraps, in steps: 1 for larger, -1 for smaller.
+struct Zoom<M> {
+    on_step: Option<fn(i32) -> M>,
+}
+
+#[derive(Default)]
+struct ZoomState {
+    ctrl: bool,
+    /// The part of a step that is not complete yet.
+    pending: f32,
+}
+
+impl ZoomState {
+    /// Adds a movement of the wheel and returns the step it completes.
+    fn turn(&mut self, delta: mouse::ScrollDelta) -> Option<i32> {
+        let moved = match delta {
+            mouse::ScrollDelta::Lines { y, .. } => y,
+            mouse::ScrollDelta::Pixels { y, .. } => y / ZOOM_PIXELS,
+        };
+        if moved * self.pending < 0.0 {
+            self.pending = 0.0;
+        }
+        self.pending += moved;
+        // A little less than one, so rounding never swallows a notch.
+        (self.pending.abs() > 0.99).then(|| {
+            let step = if self.pending > 0.0 { 1 } else { -1 };
+            self.pending = 0.0;
+            step
+        })
+    }
+}
+
+impl<M> Effect<M> for Zoom<M> {
+    type State = ZoomState;
+
+    fn takes(
+        &self,
+        state: &mut ZoomState,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        shell: &mut Shell<'_, M>,
+    ) -> bool {
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.ctrl = modifiers.control();
+                state.pending = 0.0;
+                false
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let Some(on_step) = self.on_step.filter(|_| state.ctrl) else {
+                    return false;
+                };
+                if !cursor.is_over(layout.bounds()) {
+                    return false;
+                }
+                if let Some(step) = state.turn(*delta) {
+                    shell.publish(on_step(step));
+                }
+                shell.capture_event();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn update(
+        &self,
+        _: &mut ZoomState,
+        _: &Event,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &mut Shell<'_, M>,
+    ) {
+    }
+
+    fn draw(
+        &self,
+        _: &ZoomState,
+        renderer: &mut Renderer,
+        _: Layout<'_>,
+        _: &Rectangle,
+        content: &mut dyn FnMut(&mut Renderer),
+    ) {
+        content(renderer);
+    }
+}
+
+/// Reports Ctrl and the mouse wheel over `content`, which then does not scroll.
+pub fn zoom<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    on_step: Option<fn(i32) -> M>,
+) -> Element<'a, M> {
+    Moving {
+        effect: Zoom { on_step },
+        content: content.into(),
+    }
+    .into()
+}
+
 // Checks --------------------------------------------------------------------------------
 
 const CHECK: Duration = Duration::from_millis(340);
@@ -587,10 +708,10 @@ impl CheckState {
     }
 }
 
-impl Effect for Check {
+impl<M> Effect<M> for Check {
     type State = CheckState;
 
-    fn update<M>(
+    fn update(
         &self,
         state: &mut CheckState,
         event: &Event,
@@ -694,10 +815,10 @@ impl Marker {
     }
 }
 
-impl Effect for Marker {
+impl<M> Effect<M> for Marker {
     type State = MarkerState;
 
-    fn update<M>(
+    fn update(
         &self,
         state: &mut MarkerState,
         event: &Event,
@@ -990,10 +1111,10 @@ struct GlassState {
 
 const TINT: Duration = Duration::from_millis(300);
 
-impl Effect for Glass {
+impl<M> Effect<M> for Glass {
     type State = GlassState;
 
-    fn update<M>(
+    fn update(
         &self,
         state: &mut GlassState,
         event: &Event,
@@ -1251,6 +1372,21 @@ mod tests {
         assert_eq!(tween.value(start + second / 2), half);
         assert_eq!(tween.value(start + second * 2), 0.0);
         assert!(!tween.moving(start + second * 2));
+    }
+
+    #[test]
+    fn the_wheel_zooms_by_notches_and_a_touchpad_by_distance() {
+        let lines = |y| mouse::ScrollDelta::Lines { x: 0.0, y };
+        let pixels = |y| mouse::ScrollDelta::Pixels { x: 0.0, y };
+        let mut state = ZoomState::default();
+        assert_eq!(state.turn(lines(1.0)), Some(1));
+        assert_eq!(state.turn(lines(-1.0)), Some(-1));
+        assert_eq!(state.turn(pixels(50.0)), None);
+        assert_eq!(state.turn(pixels(50.0)), Some(1));
+        // Turning back starts over.
+        assert_eq!(state.turn(pixels(80.0)), None);
+        assert_eq!(state.turn(pixels(-50.0)), None);
+        assert_eq!(state.turn(pixels(-50.0)), Some(-1));
     }
 
     #[test]
