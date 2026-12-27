@@ -3,9 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use musubi_domain::{
-    Episode, Library, LibraryItem, LibraryQuery, ListEntry, Mapping, Season, ShelfItem, is_unsure,
-    resolve_episode,
+    Episode, Featured, Library, LibraryItem, LibraryQuery, LibrarySort, ListEntry, Mapping, Season,
+    ShelfItem, is_unsure, resolve_episode,
 };
+use musubi_store::BannerSource;
 
 use crate::inner::now;
 use crate::{Core, CoreError, Result};
@@ -13,12 +14,74 @@ use crate::{Core, CoreError, Result};
 pub(crate) const CACHE_LIBRARY: &str = "library.default";
 const SHELF_LIMIT: u32 = 24;
 
-/// Die Regale der Startseite.
+/// Titles that take turns in the banner.
+const BANNER: usize = 10;
+/// Genre shelves on Home, and how many titles make one worth showing.
+const GENRES: usize = 2;
+const GENRE_MIN: usize = 4;
+/// Genres that say nothing in an anime library.
+const PLAIN_GENRES: [&str; 2] = ["animation", "anime"];
+
+/// The shelves of Home that follow what the user watches.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HomeShelves {
+    /// Started titles first, then the next episode of the other running series.
     pub continue_watching: Vec<ShelfItem>,
-    pub next_up: Vec<ShelfItem>,
     pub latest: Vec<ShelfItem>,
+    pub favorites: Vec<ShelfItem>,
+}
+
+/// The part of Home that is drawn by chance and stays until it is asked for again.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Showcase {
+    pub banner: Vec<Featured>,
+    /// Genres with some of their titles, best rated first.
+    pub genres: Vec<(String, Vec<ShelfItem>)>,
+}
+
+/// One shelf from what was started and what comes next, each series or movie once.
+fn merge_continue(started: Vec<ShelfItem>, next_up: Vec<ShelfItem>) -> Vec<ShelfItem> {
+    let mut seen = HashSet::new();
+    started
+        .into_iter()
+        .chain(next_up)
+        .filter(|item| seen.insert(item.library_id.clone()))
+        .collect()
+}
+
+/// The libraries the banner picks from; empty means all of them.
+fn banner_libraries(
+    source: &BannerSource,
+    libraries: &[Library],
+    configured: &[String],
+) -> Vec<String> {
+    let all = || configured.to_vec();
+    match source {
+        BannerSource::All => all(),
+        BannerSource::Auto => libraries
+            .iter()
+            .filter(|l| configured.is_empty() || configured.contains(&l.id))
+            .find(|l| l.name.to_lowercase().contains("anime"))
+            .map_or_else(all, |l| vec![l.id.clone()]),
+        // A library that is gone from the server must not leave Home without a banner.
+        BannerSource::Library(id) if libraries.iter().any(|l| l.id == *id) => vec![id.clone()],
+        BannerSource::Library(_) => all(),
+    }
+}
+
+/// Takes turns between the lists, so every library gets its share.
+fn interleave<T>(lists: Vec<Vec<T>>, limit: usize) -> Vec<T> {
+    let mut lists: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
+    let mut out = Vec::new();
+    while out.len() < limit {
+        let before = out.len();
+        out.extend(lists.iter_mut().filter_map(Iterator::next));
+        if out.len() == before {
+            break;
+        }
+    }
+    out.truncate(limit);
+    out
 }
 
 /// Eine Zeile der Bibliothek, wie die GUI sie anzeigt.
@@ -41,25 +104,88 @@ pub struct EpisodeRow {
 }
 
 impl Core {
-    /// Lädt Weiterschauen, Nächste Episoden und Zuletzt hinzugefügt.
+    /// Loads the shelves of Home. Without the favorites the others still show.
     pub async fn home(&self) -> Result<HomeShelves> {
         let session = self.require_jellyfin()?;
-        let (continue_watching, next_up, latest) = tokio::try_join!(
+        let favorites = async {
+            let query = LibraryQuery {
+                favorites_only: true,
+                sort: LibrarySort::DateAdded,
+                limit: Some(SHELF_LIMIT),
+                ..LibraryQuery::default()
+            };
+            let found = session.client.items(&session.user_id, &query).await;
+            Ok(found.map_or_else(
+                |error| {
+                    tracing::warn!(%error, "could not load the favorites for Home");
+                    vec![]
+                },
+                |(items, _)| items.into_iter().map(ShelfItem::from).collect(),
+            ))
+        };
+        let (started, next_up, latest, favorites) = tokio::try_join!(
             session.client.resume(&session.user_id, SHELF_LIMIT),
             session.client.next_up(&session.user_id, SHELF_LIMIT),
             session.client.latest(&session.user_id, SHELF_LIMIT),
+            favorites,
         )?;
-        // Eine angefangene Episode steht nur unter Weiterschauen.
-        let resumed: HashSet<&str> = continue_watching.iter().map(|i| i.id.as_str()).collect();
-        let next_up = next_up
-            .into_iter()
-            .filter(|i| !resumed.contains(i.id.as_str()))
-            .collect();
         Ok(HomeShelves {
-            continue_watching,
-            next_up,
+            continue_watching: merge_continue(started, next_up),
             latest,
+            favorites,
         })
+    }
+
+    /// Draws titles for the banner of Home and genres for its last shelves.
+    pub async fn showcase(&self) -> Result<Showcase> {
+        let session = self.require_jellyfin()?;
+        let config = self.inner.config();
+        let libraries = session.client.libraries(&session.user_id).await?;
+        let picked = banner_libraries(&config.ui.banner, &libraries, &config.jellyfin.library_ids);
+        let sources: Vec<Option<&str>> = if picked.is_empty() {
+            vec![None]
+        } else {
+            picked.iter().map(|id| Some(id.as_str())).collect()
+        };
+        let mut lists = Vec::new();
+        for source in sources {
+            lists.push(
+                session
+                    .client
+                    .featured(&session.user_id, source, BANNER as u32)
+                    .await?,
+            );
+        }
+        let banner = interleave(lists, BANNER);
+        let mut genres = Vec::new();
+        // The titles come in random order, and so do their genres.
+        let mut seen: HashSet<&str> = HashSet::new();
+        for genre in banner.iter().flat_map(|featured| &featured.item.genres) {
+            if genres.len() == GENRES {
+                break;
+            }
+            if PLAIN_GENRES.contains(&genre.to_lowercase().as_str()) || !seen.insert(genre) {
+                continue;
+            }
+            let query = LibraryQuery {
+                genres: vec![genre.clone()],
+                sort: LibrarySort::Rating,
+                limit: Some(SHELF_LIMIT),
+                ..LibraryQuery::default()
+            };
+            match session.client.items(&session.user_id, &query).await {
+                Ok((items, _)) if items.len() >= GENRE_MIN => {
+                    let items = items.into_iter().map(ShelfItem::from).collect();
+                    genres.push((genre.clone(), items));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not load a genre for Home");
+                    break;
+                }
+            }
+        }
+        Ok(Showcase { banner, genres })
     }
 
     /// The series or movie with this ID. When the server cannot be reached, the last known
@@ -116,7 +242,7 @@ impl Core {
             .collect())
     }
 
-    /// Lädt die Bibliothek vom Server. Eine ungefilterte Abfrage wird zwischengespeichert.
+    /// Loads the library from the server. A query without filters is cached, in its order.
     pub async fn library(&self, query: &LibraryQuery) -> Result<Vec<LibraryRow>> {
         let session = self.require_jellyfin()?;
         let configured = self.inner.config().jellyfin.library_ids;
@@ -130,7 +256,12 @@ impl Core {
         } else {
             items = session.client.all_items(&session.user_id, query).await?;
         }
-        if *query == LibraryQuery::default() {
+        let unsorted = LibraryQuery {
+            sort: LibrarySort::default(),
+            reversed: false,
+            ..query.clone()
+        };
+        if unsorted == LibraryQuery::default() {
             self.inner
                 .db
                 .cache_put(CACHE_LIBRARY, &items, now())
@@ -211,5 +342,63 @@ impl Core {
             .await?;
         self.inner.emit(crate::CoreEvent::LibraryChanged);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, library_id: &str) -> ShelfItem {
+        ShelfItem {
+            id: id.into(),
+            library_id: library_id.into(),
+            is_episode: id != library_id,
+            title: String::new(),
+            subtitle: None,
+            overview: None,
+            year: None,
+            runtime_secs: None,
+            position_secs: 0,
+            has_image: false,
+        }
+    }
+
+    fn library(id: &str, name: &str) -> Library {
+        Library {
+            id: id.into(),
+            name: name.into(),
+            collection_type: None,
+        }
+    }
+
+    #[test]
+    fn continue_watching_starts_with_started_titles_and_names_each_once() {
+        let started = vec![item("a3", "a"), item("film", "film"), item("a4", "a")];
+        let next_up = vec![item("b1", "b"), item("a5", "a"), item("c2", "c")];
+        let ids: Vec<String> = merge_continue(started, next_up)
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, ["a3", "film", "b1", "c2"]);
+    }
+
+    #[test]
+    fn the_banner_prefers_the_anime_library_and_survives_a_missing_one() {
+        let libraries = [library("1", "Filme"), library("2", "Anime Serien")];
+        let pick =
+            |source, configured: &[String]| banner_libraries(&source, &libraries, configured);
+        assert_eq!(pick(BannerSource::Auto, &[]), ["2"]);
+        assert_eq!(pick(BannerSource::Auto, &["1".into()]), ["1"]);
+        assert!(pick(BannerSource::All, &[]).is_empty());
+        assert_eq!(pick(BannerSource::Library("1".into()), &[]), ["1"]);
+        assert!(pick(BannerSource::Library("gone".into()), &[]).is_empty());
+    }
+
+    #[test]
+    fn libraries_take_turns_in_the_banner() {
+        assert_eq!(interleave(vec![vec![1, 2, 3], vec![9]], 3), [1, 9, 2]);
+        assert_eq!(interleave(vec![vec![1], vec![]], 5), [1]);
+        assert!(interleave::<u8>(vec![], 5).is_empty());
     }
 }

@@ -397,20 +397,7 @@ impl Run {
             }
         }
         self.finish_current().await;
-        {
-            let mut active = self
-                .core
-                .inner
-                .active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if active
-                .as_ref()
-                .is_some_and(|a| a.generation == self.generation)
-            {
-                *active = None;
-            }
-        }
+        self.core.deactivate(self.generation);
         self.core.inner.emit(CoreEvent::PlaybackEnded);
         self.core.inner.emit(CoreEvent::LibraryChanged);
     }
@@ -451,19 +438,7 @@ impl Core {
         };
         let (session, events) = player.open(request).await?;
 
-        let generation = {
-            let mut counter = self
-                .inner
-                .generation
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            *counter += 1;
-            *counter
-        };
-        *self.inner.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActivePlayback {
-            generation,
-            session: session.clone(),
-        });
+        let generation = self.activate(session.clone());
 
         let run = Run {
             core: self.clone(),
@@ -479,6 +454,89 @@ impl Core {
         };
         tokio::spawn(run.run(events));
         Ok(())
+    }
+
+    /// The trailer file of a title, ready for a player.
+    pub async fn trailer(&self, item_id: &str, title: &str) -> Result<OpenRequest> {
+        let jellyfin = self.require_jellyfin()?;
+        let trailers = jellyfin
+            .client
+            .local_trailers(&jellyfin.user_id, item_id)
+            .await?;
+        let id = trailers
+            .first()
+            .ok_or_else(|| CoreError::Invalid(format!("{title} has no trailer on the server")))?;
+        let max_bitrate = self.inner.config().jellyfin.max_bitrate;
+        let target = jellyfin
+            .client
+            .playback_target(&jellyfin.user_id, id, max_bitrate)
+            .await?;
+        Ok(OpenRequest {
+            http_headers: jellyfin.client.stream_auth_header().into_iter().collect(),
+            first: PlayItem {
+                url: target.url,
+                title: format!("{title} · Trailer"),
+                start_secs: None,
+                subtitles: vec![],
+            },
+        })
+    }
+
+    /// Plays the trailer file of a title. Neither Jellyfin nor AniList hears of it, so it
+    /// never counts as watched.
+    pub async fn play_trailer(&self, item_id: &str, title: &str) -> Result<()> {
+        let player = self.inner.player_backend()?;
+        let request = self.trailer(item_id, title).await?;
+        if let Some(previous) = self.active_session() {
+            let _ = previous.command(PlayerCommand::Stop).await;
+        }
+        let (session, mut events) = player.open(request).await?;
+        let generation = self.activate(session);
+        let core = self.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                match event {
+                    PlayerEvent::Ended {
+                        reason: EndReason::Error(message),
+                        ..
+                    } => core.inner.emit(CoreEvent::Notice {
+                        ok: false,
+                        message: format!("Playback failed: {message}"),
+                    }),
+                    PlayerEvent::Exited => break,
+                    _ => {}
+                }
+            }
+            core.deactivate(generation);
+            core.inner.emit(CoreEvent::PlaybackEnded);
+        });
+        Ok(())
+    }
+
+    /// Makes `session` the one that commands go to. Returns its number.
+    fn activate(&self, session: SessionHandle) -> u64 {
+        let generation = {
+            let mut counter = self
+                .inner
+                .generation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *counter += 1;
+            *counter
+        };
+        *self.inner.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActivePlayback {
+            generation,
+            session,
+        });
+        generation
+    }
+
+    /// Forgets a session that ended, unless a newer one took over.
+    fn deactivate(&self, generation: u64) {
+        let mut active = self.inner.active.lock().unwrap_or_else(|e| e.into_inner());
+        if active.as_ref().is_some_and(|a| a.generation == generation) {
+            *active = None;
+        }
     }
 
     async fn build_queue(

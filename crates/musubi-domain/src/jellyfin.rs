@@ -69,6 +69,42 @@ impl ShelfItem {
     }
 }
 
+/// A trailer Jellyfin knows for a title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trailer {
+    /// A file on the server.
+    File,
+    /// The address of a web page, usually on YouTube.
+    Web(String),
+}
+
+/// A title for the banner on Home, with what the banner shows beyond the library.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Featured {
+    pub item: LibraryItem,
+    /// Missing for movies.
+    pub seasons: Option<u32>,
+    pub episodes: Option<u32>,
+    pub trailer: Option<Trailer>,
+}
+
+impl From<LibraryItem> for ShelfItem {
+    fn from(item: LibraryItem) -> Self {
+        Self {
+            library_id: item.id.clone(),
+            id: item.id,
+            is_episode: false,
+            title: item.name,
+            subtitle: None,
+            overview: item.overview,
+            year: item.year,
+            runtime_secs: item.runtime_secs,
+            position_secs: item.position_secs,
+            has_image: item.has_poster,
+        }
+    }
+}
+
 impl LibraryItem {
     /// Sucht eine Provider-ID ohne Rücksicht auf Groß-/Kleinschreibung.
     pub fn provider_id(&self, names: &[&str]) -> Option<&str> {
@@ -139,6 +175,9 @@ pub struct LibraryQuery {
     /// Only titles the user marked as a favorite in Jellyfin.
     pub favorites_only: bool,
     pub sort: LibrarySort,
+    /// Turns the usual order of `sort` around. Names usually run from A to Z, everything else
+    /// from the newest or best down.
+    pub reversed: bool,
     pub start: u32,
     pub limit: Option<u32>,
 }
