@@ -233,6 +233,18 @@ pub struct ViewConfig {
     pub size: ViewSize,
 }
 
+/// Which titles the banner on Home picks from.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BannerSource {
+    /// The library with "anime" in its name, else every library.
+    #[default]
+    Auto,
+    All,
+    /// The library with this ID.
+    Library(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
@@ -247,6 +259,11 @@ pub struct UiConfig {
     pub background_explained: bool,
     /// The version whose news the user has seen, such as `0.8.0`.
     pub last_seen_version: Option<String>,
+    /// Changes show at once instead of moving into place.
+    pub reduce_motion: bool,
+    pub banner: BannerSource,
+    /// Trailer files on the server play silently in the banner.
+    pub banner_trailers: bool,
 }
 
 impl Default for UiConfig {
@@ -261,6 +278,9 @@ impl Default for UiConfig {
             keep_running: true,
             background_explained: false,
             last_seen_version: None,
+            reduce_motion: false,
+            banner: BannerSource::Auto,
+            banner_trailers: true,
         }
     }
 }
@@ -304,6 +324,22 @@ mod tests {
         let player = Config::load(&path).unwrap().player;
         assert_eq!(player.skip_mode(SegmentKind::Outro), SkipMode::Auto);
         assert_eq!(player.skip_mode(SegmentKind::Recap), SkipMode::Button);
+    }
+
+    #[test]
+    fn a_banner_library_survives_saving_and_older_files_get_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nsetup_completed = true\n").unwrap();
+        let mut config = Config::load(&path).unwrap();
+        assert_eq!(config.ui.banner, BannerSource::Auto);
+        assert!(config.ui.banner_trailers && !config.ui.reduce_motion);
+
+        for banner in [BannerSource::Library("abc".into()), BannerSource::All] {
+            config.ui.banner = banner;
+            config.save(&path).unwrap();
+            assert_eq!(Config::load(&path).unwrap(), config);
+        }
     }
 
     #[test]

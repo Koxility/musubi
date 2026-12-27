@@ -3205,6 +3205,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "fs4",
+ "image",
  "ksni",
  "mpris-server",
  "musubi-anilist",

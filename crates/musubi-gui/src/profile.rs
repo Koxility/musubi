@@ -513,10 +513,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         )
     } else {
         match &app.profile.profile {
-            Some(profile) => ui::scroll(column![header(app, profile), body(app, profile)]),
-            None if app.profile.loading => {
-                iced::widget::center(ui::muted("Loading your profile…")).into()
-            }
+            Some(profile) => column![header(app, profile), body(app, profile)].into(),
+            None if app.profile.loading => container(ui::muted("Loading your profile…"))
+                .center_x(Fill)
+                .padding([140.0, 0.0])
+                .into(),
             None => ui::empty_state(
                 Icon::Profile,
                 "No statistics yet",

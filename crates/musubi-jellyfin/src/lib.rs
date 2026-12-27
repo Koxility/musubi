@@ -5,8 +5,8 @@ mod dto;
 use std::collections::BTreeMap;
 
 use musubi_domain::{
-    Episode, ItemKind, Library, LibraryItem, LibraryQuery, LibrarySort, Previews, Season, Segment,
-    ShelfItem,
+    Episode, Featured, ItemKind, Library, LibraryItem, LibraryQuery, LibrarySort, Previews, Season,
+    Segment, ShelfItem,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
@@ -429,11 +429,16 @@ impl Client {
             Some(ItemKind::Movie) => "Movie",
             None => "Series,Movie",
         };
-        let (sort_by, order) = match query.sort {
-            LibrarySort::Name => ("SortName", "Ascending"),
-            LibrarySort::Year => ("ProductionYear,SortName", "Descending"),
-            LibrarySort::DateAdded => ("DateCreated,SortName", "Descending"),
-            LibrarySort::Rating => ("CommunityRating,SortName", "Descending"),
+        let (sort_by, ascending) = match query.sort {
+            LibrarySort::Name => ("SortName", true),
+            LibrarySort::Year => ("ProductionYear,SortName", false),
+            LibrarySort::DateAdded => ("DateCreated,SortName", false),
+            LibrarySort::Rating => ("CommunityRating,SortName", false),
+        };
+        let order = if ascending == query.reversed {
+            "Descending"
+        } else {
+            "Ascending"
         };
         let mut params = vec![
             ("userId", user_id.to_owned()),
@@ -639,6 +644,50 @@ impl Client {
         params.push(("groupItems", "true".to_owned()));
         let items: Vec<ItemDto> = self.get_json("Items/Latest", &params).await?;
         Ok(Self::shelf(items))
+    }
+
+    /// Series and movies in random order, only those with a backdrop.
+    pub async fn featured(
+        &self,
+        user_id: &str,
+        library_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<Featured>> {
+        let mut params = vec![
+            ("userId", user_id.to_owned()),
+            ("recursive", "true".to_owned()),
+            ("includeItemTypes", "Series,Movie".to_owned()),
+            ("imageTypes", "Backdrop".to_owned()),
+            (
+                "fields",
+                "Overview,Genres,ProviderIds,ChildCount,RecursiveItemCount,RemoteTrailers,\
+                 LocalTrailerCount"
+                    .to_owned(),
+            ),
+            ("enableUserData", "true".to_owned()),
+            ("sortBy", "Random".to_owned()),
+            ("limit", limit.to_string()),
+        ];
+        if let Some(id) = library_id {
+            params.push(("parentId", id.to_owned()));
+        }
+        let page: PagedDto<ItemDto> = self.get_json("Items", &params).await?;
+        Ok(page
+            .items
+            .into_iter()
+            .filter_map(ItemDto::into_featured)
+            .collect())
+    }
+
+    /// The IDs of the trailer files that belong to a title.
+    pub async fn local_trailers(&self, user_id: &str, item_id: &str) -> Result<Vec<String>> {
+        let items: Vec<ItemDto> = self
+            .get_json(
+                &format!("Items/{item_id}/LocalTrailers"),
+                &[("userId", user_id.to_owned())],
+            )
+            .await?;
+        Ok(items.into_iter().map(|item| item.id).collect())
     }
 
     /// The episodes added last, newest first.
@@ -1049,6 +1098,22 @@ mod tests {
                 .any(|(key, value)| *key == "isFavorite" && value == "true")
         };
         assert!(!has_flag(&LibraryQuery::default()));
+        let order = |sort, reversed| {
+            let query = LibraryQuery {
+                sort,
+                reversed,
+                ..LibraryQuery::default()
+            };
+            Client::items_params("u", &query)
+                .into_iter()
+                .find(|(key, _)| *key == "sortOrder")
+                .map(|(_, value)| value)
+        };
+        use super::LibrarySort::{DateAdded, Name};
+        assert_eq!(order(Name, false).as_deref(), Some("Ascending"));
+        assert_eq!(order(Name, true).as_deref(), Some("Descending"));
+        assert_eq!(order(DateAdded, false).as_deref(), Some("Descending"));
+        assert_eq!(order(DateAdded, true).as_deref(), Some("Ascending"));
         assert!(has_flag(&LibraryQuery {
             favorites_only: true,
             ..LibraryQuery::default()

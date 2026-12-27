@@ -194,7 +194,15 @@ fn series_json((id, name, year, episodes, status): (&str, &str, i32, u32, &str))
     json!({
         "Id": id, "Name": name, "Type": "Series", "ProductionYear": year, "Status": status,
         "Overview": format!("Demo overview of {name}."),
-        "Genres": ["Fantasy", "Adventure"], "CommunityRating": 8.4,
+        "Genres": if year % 2 == 0 { json!(["Fantasy", "Adventure"]) } else { json!(["Adventure", "Drama", "Fantasy"]) },
+        "CommunityRating": 8.4, "ChildCount": 1 + episodes / 13, "RecursiveItemCount": episodes,
+        // One title with a file, some with a link, the rest without a trailer.
+        "LocalTrailerCount": u32::from(id == "s-frieren"),
+        "RemoteTrailers": if year % 2 == 0 {
+            json!([{"Url": "https://www.youtube.com/watch?v=demo"}])
+        } else {
+            json!([])
+        },
         "ImageTags": {"Primary": "demo"}, "BackdropImageTags": ["demo"],
         "UserData": {
             "Played": id == "s-mob", "UnplayedItemCount": if id == "s-mob" { 0 } else { episodes },
@@ -414,10 +422,28 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                 .url
                 .query_pairs()
                 .any(|(key, value)| key == "isFavorite" && value == "true");
-            let shows: Vec<Value> = shows()
+            let query = |name: &str| {
+                request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.into_owned())
+            };
+            let genre = query("genres");
+            let mut shows: Vec<Value> = shows()
                 .into_iter()
                 .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
+                .filter(|item| {
+                    genre.as_ref().is_none_or(|genre| {
+                        item["Genres"]
+                            .as_array()
+                            .is_some_and(|all| all.iter().any(|g| g == genre))
+                    })
+                })
                 .collect();
+            if query("sortOrder").as_deref() == Some("Ascending") {
+                shows.sort_by_key(|item| item["Name"].as_str().map(str::to_owned));
+            }
             let items = vec![shows; copies].concat();
             ok(json!({"TotalRecordCount": items.len(), "Items": items}))
         })
@@ -432,6 +458,13 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                 None => ResponseTemplate::new(404),
             }
         })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/Items/[^/]+/LocalTrailers$"))
+        .respond_with(ok(
+            json!([{"Id": "trailer", "Name": "Trailer", "Type": "Trailer"}]),
+        ))
         .mount(&server)
         .await;
     // Preview pictures for the seek bar: one every five seconds, twelve on a sheet.

@@ -1,41 +1,27 @@
-//! Home in the style of a media centre: a large hero and shelves.
+//! Home in the style of a media centre: a large banner (see [`hero`]) and shelves.
 
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, button, center, column, container, hover, responsive, row, stack, text};
-use iced::{Center, Element, Fill, Padding, Size, Subscription, Task, mouse};
+use iced::widget::{button, center, column, container, hover, stack, text};
+use iced::{Element, Fill, Padding, Subscription, Task, mouse};
 use musubi_core::HomeShelves;
 use musubi_core::domain::{LibraryItem, ShelfItem};
 
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{library, theme, ui};
+use crate::{hero, library, motion, theme, ui};
 
 const SHELF_PADDING: Padding = Padding {
     top: 0.0,
-    right: theme::S6,
+    right: ui::PAGE_PADDING,
     bottom: 0.0,
-    left: theme::S6,
+    left: ui::PAGE_PADDING,
 };
 const WIDE: (f32, f32) = (368.0, 207.0);
 const POSTER: (f32, f32) = (192.0, 288.0);
-/// Inset of the cards, so the hover surface shows around the picture.
-const CARD_PADDING: f32 = 6.0;
-/// Backdrops are 16:9. At that ratio the hero shows the whole picture.
-const BACKDROP_RATIO: f32 = 9.0 / 16.0;
-/// Share of the window height the hero may take, so the first shelf stays in view below.
-const HERO_SHARE: f32 = 0.8;
-const HERO_MIN: f32 = 380.0;
-
-/// Height of the hero for a page of this size: as tall as the backdrop needs to show
-/// uncropped, but never so tall that it pushes the shelves out of the window.
-fn hero_height(page: Size) -> f32 {
-    (page.width * BACKDROP_RATIO)
-        .min(page.height * HERO_SHARE)
-        .max(HERO_MIN)
-}
-
+/// Inset of the cards, so a picture that grows under the pointer is not cut off.
+const CARD_PADDING: f32 = 7.0;
 /// The pointer must travel this far before a press is a drag and not a click on a card.
 const DRAG_THRESHOLD: f32 = 6.0;
 /// Seconds in which a glide covers about two thirds of what is left of it.
@@ -56,14 +42,10 @@ struct Drag {
     velocity: f32,
 }
 
-/// Titles that take turns on the stage.
-const STAGE: usize = 6;
-
 #[derive(Default)]
 pub struct State {
     shelves: HomeShelves,
-    /// The title on the stage.
-    on_stage: usize,
+    pub hero: hero::State,
     loading: bool,
     /// The shelf under the pointer.
     hovered: Option<&'static str>,
@@ -83,8 +65,8 @@ pub enum Msg {
     /// Carries the navigation generation of the click: whoever switched pages meanwhile
     /// must not be thrown back into a detail page.
     Opened(u64, Result<LibraryItem, String>),
-    /// Puts another title on the stage.
-    Stage(usize),
+    /// Something about the banner.
+    Hero(hero::Msg),
     /// Scrolls a shelf sideways.
     Scroll(&'static str, f32),
     /// The page or a shelf moved.
@@ -137,13 +119,17 @@ fn glide_step(pending: f32, dt: Duration) -> f32 {
 }
 
 /// Sends a shelf on its way by `distance` pixels, on top of what it still has to go.
-fn glide(app: &mut App, shelf: &'static str, distance: f32) {
+fn glide(app: &mut App, shelf: &'static str, distance: f32) -> Task<Message> {
+    if motion::reduced() {
+        return ui::scroll_shelf(shelf, distance);
+    }
     let pending = match app.home.glide {
         Some((gliding, pending)) if gliding == shelf => pending,
         _ => 0.0,
     };
     app.home.glide = Some((shelf, pending + distance));
     app.frame = Instant::now();
+    Task::none()
 }
 
 pub fn gliding(state: &State) -> bool {
@@ -212,8 +198,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Opened(_, Ok(_)) => {}
         Msg::Opened(_, Err(error)) => app.toast(error, false),
-        Msg::Stage(index) => app.home.on_stage = index,
-        Msg::Scroll(id, step) => glide(app, id, step),
+        Msg::Hero(msg) => return hero::update(app, msg),
+        Msg::Scroll(id, step) => return glide(app, id, step),
         Msg::Scrolled(to) => app.scrolled(to),
         Msg::Hover(shelf) => {
             app.home.hovered = shelf;
@@ -259,7 +245,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 && drag.last.is_some_and(|(_, at)| at.elapsed() < REST)
             {
                 let flick = (drag.velocity * FLICK).clamp(-FLICK_MAX, FLICK_MAX);
-                glide(app, drag.shelf, flick);
+                return glide(app, drag.shelf, flick);
             }
         }
     }
@@ -298,9 +284,35 @@ fn play_overlay<'a>(item: &ShelfItem, size: (f32, f32)) -> Element<'a, Msg> {
         .style(theme::play_overlay)
         .on_press(Msg::Play(item.clone())),
     )
-    .width(size.0 + 2.0 * CARD_PADDING)
-    .height(size.1 + 2.0 * CARD_PADDING)
+    .width(size.0)
+    .height(size.1)
     .into()
+}
+
+/// A card: the picture grows under the pointer, the text below stays. Both open the title.
+fn card<'a>(
+    item: &ShelfItem,
+    picture: Element<'a, Msg>,
+    words: Element<'a, Msg>,
+    width: f32,
+) -> Element<'a, Msg> {
+    let open = |content| {
+        button(content)
+            .padding(0)
+            .style(theme::bare)
+            .on_press(Msg::Open(item.clone()))
+    };
+    container(column![picture, open(words).width(width)].spacing(theme::S2 + 2.0))
+        .padding(CARD_PADDING)
+        .into()
+}
+
+fn picture_button<'a>(item: &ShelfItem, picture: Element<'a, Msg>) -> Element<'a, Msg> {
+    button(picture)
+        .padding(0)
+        .style(theme::bare)
+        .on_press(Msg::Open(item.clone()))
+        .into()
 }
 
 fn wide_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
@@ -312,224 +324,51 @@ fn wide_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
         (None, Some(left)) => left,
         (None, None) => String::new(),
     };
-    let base = button(
-        column![
-            image,
-            column![
-                text(ui::ellipsize(&item.title, 40))
-                    .size(theme::T_CARD)
-                    .font(theme::SEMIBOLD),
-                text(detail).size(theme::T_SMALL).color(theme::TEXT_2),
-            ]
-            .spacing(3),
-        ]
-        .spacing(theme::S2),
-    )
-    .padding(CARD_PADDING)
-    .style(theme::card_button)
-    .on_press(Msg::Open(item.clone()));
-    hover(base, play_overlay(item, WIDE))
+    let words = column![
+        text(ui::ellipsize(&item.title, 40))
+            .size(theme::T_CARD)
+            .font(theme::SEMIBOLD),
+        text(detail).size(theme::T_SMALL).color(theme::TEXT_2),
+    ]
+    .spacing(3);
+    let picture = hover(picture_button(item, image), play_overlay(item, WIDE));
+    card(item, motion::lift(picture), words.into(), WIDE.0)
 }
 
 fn poster_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
     let key = ImageKey::Poster(item.library_id.clone());
     let year = item.year.map(|y| y.to_string()).unwrap_or_default();
-    button(
-        column![
-            ui::picture(&app.images, Some(key), POSTER.0, POSTER.1, want),
-            column![
-                text(ui::ellipsize(&item.title, 22))
-                    .size(theme::T_BODY)
-                    .font(theme::MEDIUM),
-                ui::muted(year),
-            ]
-            .spacing(3),
-        ]
-        .spacing(theme::S2),
-    )
-    .padding(CARD_PADDING)
-    .style(theme::card_button)
-    .on_press(Msg::Open(item.clone()))
-    .into()
-}
-
-/// Hero for the title the user most likely continues with. The backdrop keeps its 16:9
-/// frame where the window allows, so faces and logos are not cut off.
-fn hero<'a>(
-    app: &'a App,
-    stage: &[(&'a ShelfItem, &'static str)],
-    height: f32,
-) -> Element<'a, Msg> {
-    let shown = app.home.on_stage.min(stage.len().saturating_sub(1));
-    let (item, reason) = stage[shown];
-    let backdrop = ui::picture(
-        &app.images,
-        Some(ImageKey::Backdrop(item.library_id.clone())),
-        Fill,
-        height,
-        want,
-    );
-    let overview = item.overview.as_deref().unwrap_or("");
-    let label = if item.position_secs > 0 {
-        "Resume"
-    } else {
-        "Play"
-    };
-    let mut meta = row![ui::tag(reason, theme::WATCH)]
-        .spacing(theme::S3)
-        .align_y(Center);
-    if let Some(subtitle) = &item.subtitle {
-        meta = meta.push(
-            text(ui::ellipsize(subtitle, 60))
-                .size(theme::T_TITLE)
-                .font(theme::MEDIUM)
-                .color(theme::TEXT),
-        );
-    }
-    if let Some(left) = remaining(item) {
-        meta = meta.push(
-            text(left)
-                .size(theme::T_BODY)
-                .color(theme::alpha(theme::TEXT, 0.7)),
-        );
-    }
-    let mut info = column![
-        meta,
-        ui::title_art(&app.images, &item.library_id, &item.title, want),
+    let picture = ui::picture(&app.images, Some(key), POSTER.0, POSTER.1, want);
+    let words = column![
+        text(ui::ellipsize(&item.title, 23))
+            .size(theme::T_BODY)
+            .font(theme::MEDIUM),
+        ui::muted(year),
     ]
-    .spacing(theme::S3);
-    if let Some(progress) = item.progress() {
-        info = info.push(ui::progress(progress, 360, theme::WATCH));
-    }
-    if !overview.is_empty() {
-        info = info.push(
-            container(
-                text(ui::ellipsize(overview, 260))
-                    .size(theme::T_CARD)
-                    .line_height(1.5)
-                    .color(theme::alpha(theme::TEXT, 0.86)),
-            )
-            .max_width(620),
-        );
-    }
-    info = info.push(
-        container(
-            row![
-                ui::hero_action(Icon::Play, label, Msg::Play(item.clone())),
-                button(text("Details").size(theme::T_TITLE).font(theme::SEMIBOLD),)
-                    .padding([13, 26])
-                    .style(theme::ghost_button)
-                    .on_press(Msg::Open(item.clone())),
-            ]
-            .spacing(theme::S3)
-            .align_y(Center),
-        )
-        .padding(iced::padding::top(theme::S2)),
-    );
-    let layer = |style: fn(&iced::Theme) -> container::Style| {
-        container(Space::new())
-            .width(Fill)
-            .height(height)
-            .style(style)
-    };
-    stack![
-        backdrop,
-        layer(theme::hero_side),
-        layer(theme::hero_floor),
-        container(info)
-            .padding(iced::Padding {
-                top: 0.0,
-                right: theme::S6,
-                bottom: theme::S4,
-                left: theme::S6,
-            })
-            .height(height)
-            .align_y(iced::Bottom),
-    ]
-    .push((stage.len() > 1).then(|| turns(shown, stage.len(), height)))
-    .height(height)
-    .into()
+    .spacing(3);
+    let picture = motion::lift(picture_button(item, picture));
+    card(item, picture, words.into(), POSTER.0)
 }
 
-/// Arrows and dots that change the title on the stage.
-fn turns<'a>(shown: usize, count: usize, height: f32) -> Element<'a, Msg> {
-    let arrow = |glyph, tip, to| {
-        ui::icon_button(
-            glyph,
-            17.0,
-            theme::TEXT,
-            Some(Msg::Stage(to)),
-            tip,
-            theme::ghost_button,
-        )
-    };
-    let dots = (0..count).map(|index| {
-        let (width, color) = if index == shown {
-            (20.0, theme::TEXT)
-        } else {
-            (7.0, theme::alpha(theme::TEXT, 0.35))
-        };
-        button(
-            container(Space::new())
-                .width(width)
-                .height(7)
-                .style(theme::solid(color, theme::PILL)),
-        )
-        .padding([6, 0])
-        .style(theme::bare)
-        .on_press(Msg::Stage(index))
-        .into()
-    });
-    container(
-        row![
-            arrow(
-                Icon::ChevronLeft,
-                "Previous title",
-                (shown + count - 1) % count
-            ),
-            row(dots).spacing(6).align_y(Center),
-            arrow(Icon::ChevronRight, "Next title", (shown + 1) % count),
-        ]
-        .spacing(theme::S3)
-        .align_y(Center),
-    )
-    .width(Fill)
-    .height(height)
-    .align_x(iced::Right)
-    .align_y(iced::Bottom)
-    .padding(iced::Padding {
-        top: 0.0,
-        right: theme::S6,
-        bottom: theme::S5,
-        left: 0.0,
-    })
-    .into()
+/// The title in the banner and the height of its picture, while Home shows one.
+pub fn banner_picture(app: &App) -> Option<(&str, f32)> {
+    app.auth.jellyfin_user.as_ref()?;
+    hero::picture(app)
 }
 
-/// What the stage shows, best first: what to go on with, then what comes next, then what is
-/// new. Each title once.
-fn stage(shelves: &HomeShelves) -> Vec<(&ShelfItem, &'static str)> {
-    let mut stage: Vec<(&ShelfItem, &'static str)> = Vec::new();
-    for (items, reason) in [
-        (&shelves.continue_watching, "Continue watching"),
-        (&shelves.next_up, "Next up"),
-        (&shelves.latest, "Recently added"),
-    ] {
-        for item in items {
-            if stage.len() < STAGE && !stage.iter().any(|(i, _)| i.library_id == item.library_id) {
-                stage.push((item, reason));
-            }
-        }
-    }
-    stage
+/// Whether a trailer plays in the banner.
+pub fn shows_clip(app: &App) -> bool {
+    app.page == Page::Home && app.home.hero.plays()
 }
 
-/// Whether Home starts with a picture.
-pub fn has_stage(app: &App) -> bool {
-    app.auth.jellyfin_user.is_some() && !stage(&app.home.shelves).is_empty()
+/// IDs of the shelves with a genre.
+const GENRES: [&str; 2] = ["home-genre-1", "home-genre-2"];
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    page(app).map(Message::Home)
 }
 
-fn page(app: &App, size: Size) -> Element<'_, Msg> {
+fn page(app: &App) -> Element<'_, Msg> {
     let shelves = &app.home.shelves;
     if app.auth.jellyfin_user.is_none() {
         return ui::empty_state(
@@ -538,10 +377,18 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             "Log in to Jellyfin in Settings to see what to watch next.",
         );
     }
-    let stage = stage(shelves);
-    if stage.is_empty() {
+    let banner = hero::view(app);
+    let genres = &app.home.hero.showcase.genres;
+    let nothing = shelves.continue_watching.is_empty()
+        && shelves.latest.is_empty()
+        && shelves.favorites.is_empty()
+        && genres.is_empty();
+    if banner.is_none() && nothing {
         return if app.home.loading {
-            center(ui::muted("Loading your library…")).into()
+            container(ui::muted("Loading your library…"))
+                .center_x(Fill)
+                .padding([140.0, 0.0])
+                .into()
         } else {
             ui::empty_state(
                 Icon::Home,
@@ -550,72 +397,54 @@ fn page(app: &App, size: Size) -> Element<'_, Msg> {
             )
         };
     }
-    let mut content = column![hero(app, &stage, hero_height(size))].spacing(theme::S4);
-    let wide = |items: &'_ [ShelfItem]| -> Vec<Element<'_, Msg>> {
-        items.iter().map(|i| wide_card(app, i)).collect()
-    };
     let events = || ui::ShelfEvents {
         on_step: Msg::Scroll,
         on_hover: Msg::Hover,
         on_scroll: Msg::Scrolled,
     };
+    let mut content = column![].push(banner).spacing(theme::S5);
+    // Each shelf comes in after the one above it.
+    let mut place = 1;
+    let mut shelf = |title, id, cards| {
+        place += 3;
+        let shelf = ui::shelf(title, id, cards, SHELF_PADDING, CARD_PADDING, events());
+        motion::slide_up(shelf, place)
+    };
     if !shelves.continue_watching.is_empty() {
-        content = content.push(ui::shelf(
-            "Continue watching",
+        let cards = shelves.continue_watching.iter();
+        content = content.push(shelf(
+            "Continue Watching",
             "home-continue",
-            wide(&shelves.continue_watching),
-            SHELF_PADDING,
-            CARD_PADDING,
-            events(),
+            cards.map(|i| wide_card(app, i)).collect(),
         ));
     }
-    if !shelves.next_up.is_empty() {
-        content = content.push(ui::shelf(
-            "Next up",
-            "home-next",
-            wide(&shelves.next_up),
-            SHELF_PADDING,
-            CARD_PADDING,
-            events(),
-        ));
+    let posters = |items: &'_ [ShelfItem]| -> Vec<Element<'_, Msg>> {
+        items.iter().map(|i| poster_card(app, i)).collect()
+    };
+    let rows = [
+        ("Recently Added", "home-latest", &shelves.latest),
+        ("Favorites", "home-favorites", &shelves.favorites),
+    ];
+    let genres = genres
+        .iter()
+        .zip(GENRES)
+        .map(|((name, items), id)| (name.as_str(), id, items));
+    for (title, id, items) in rows.into_iter().chain(genres) {
+        if !items.is_empty() {
+            content = content.push(shelf(title, id, posters(items)));
+        }
     }
-    if !shelves.latest.is_empty() {
-        let posters = shelves.latest.iter().map(|i| poster_card(app, i)).collect();
-        content = content.push(ui::shelf(
-            "Recently added",
-            "home-latest",
-            posters,
-            SHELF_PADDING,
-            CARD_PADDING,
-            events(),
-        ));
+    let content = content.padding(iced::padding::bottom(theme::S6));
+    // The picture lies under the shelves as well, so they overlap its lower end.
+    match hero::backdrop(app) {
+        Some(backdrop) => stack![content].push_under(backdrop).into(),
+        None => stack![content].into(),
     }
-    ui::remembered_scroll(
-        ui::PAGE_SCROLL,
-        content.padding(iced::padding::bottom(theme::S6)),
-        Msg::Scrolled,
-    )
-}
-
-pub fn view(app: &App) -> Element<'_, Message> {
-    // The hero follows the window, so the page needs to know its size.
-    let page: Element<'_, Msg> = responsive(move |size| page(app, size)).into();
-    page.map(Message::Home)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hero_shows_the_whole_backdrop_but_leaves_room_for_shelves() {
-        // A narrow page: the 16:9 frame fits, nothing is cropped.
-        assert_eq!(hero_height(Size::new(960.0, 900.0)), 540.0);
-        // A wide page: capped, so the first shelf still shows below.
-        assert_eq!(hero_height(Size::new(1600.0, 800.0)), 640.0);
-        // A tiny window still gets a usable hero.
-        assert_eq!(hero_height(Size::new(500.0, 300.0)), HERO_MIN);
-    }
 
     #[test]
     fn a_glide_starts_fast_settles_and_covers_its_distance() {

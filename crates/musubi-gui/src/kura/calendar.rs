@@ -8,7 +8,7 @@ use super::{Msg, inset, languages, note, padded_grids, page, want};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{theme, ui};
+use crate::{motion, theme, ui};
 
 /// Narrowest cover; the cards of a line share its width.
 const COVER_MIN: f32 = 156.0;
@@ -47,7 +47,7 @@ fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
     };
     // An episode that is not out yet cannot be downloaded on its own.
     let episode = entry.online.then_some((entry.season, entry.number));
-    button(
+    let card = button(
         column![
             cover,
             when,
@@ -60,9 +60,9 @@ fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
         .width(width),
     )
     .padding(ui::CARD_INSET)
-    .style(theme::card_button)
-    .on_press(Msg::Open(title, episode))
-    .into()
+    .style(theme::bare)
+    .on_press(Msg::Open(title, episode));
+    motion::lift(card)
 }
 
 pub fn view(app: &App) -> Element<'_, Msg> {
@@ -118,10 +118,10 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     .align_y(Center);
     page(
         header,
-        ui::scroll(padded_grids(
+        padded_grids(
             column![inset(heading), content]
                 .spacing(theme::S3)
                 .width(Fill),
-        )),
+        ),
     )
 }

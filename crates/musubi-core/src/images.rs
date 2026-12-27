@@ -4,12 +4,30 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-use crate::{Core, Result};
+use crate::{Core, CoreError, Result};
+
+/// Size of a blurred backdrop, in the 16:9 of the original.
+const FROST: (u32, u32) = (480, 270);
 
 fn cache_name(prefix: &str, key: &str) -> String {
     let mut hasher = DefaultHasher::new();
     key.hash(&mut hasher);
     format!("{prefix}-{:016x}.img", hasher.finish())
+}
+
+/// Blurs a picture and scales it down; the blur hides the missing pixels.
+fn frost(bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
+    let small = image::load_from_memory(bytes)?.resize_to_fill(
+        FROST.0,
+        FROST.1,
+        image::imageops::FilterType::Triangle,
+    );
+    let mut out = std::io::Cursor::new(Vec::new());
+    small
+        .fast_blur(6.0)
+        .to_rgb8()
+        .write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
 }
 
 impl Core {
@@ -52,6 +70,22 @@ impl Core {
             let session = self.require_jellyfin()?;
             let bytes = session.client.backdrop(item_id, 1920).await?;
             self.store_image(&path, &bytes).await?;
+        }
+        Ok(path)
+    }
+
+    /// Path to a small, blurred copy of the backdrop. Drawn large, it looks like frosted
+    /// glass over the picture.
+    pub async fn frosted_backdrop(&self, item_id: &str) -> Result<PathBuf> {
+        let path = self.image_path("jf-frost", item_id);
+        if !path.exists() {
+            let source = self.backdrop(item_id).await?;
+            let bytes = tokio::fs::read(source).await?;
+            let blurred = tokio::task::spawn_blocking(move || frost(&bytes))
+                .await
+                .map_err(|e| CoreError::Invalid(format!("could not blur a picture: {e}")))?
+                .map_err(|e| CoreError::Invalid(format!("could not blur a picture: {e}")))?;
+            self.store_image(&path, &blurred).await?;
         }
         Ok(path)
     }

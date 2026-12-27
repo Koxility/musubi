@@ -30,7 +30,7 @@ pub use error::{CoreError, Result, Service};
 pub use events::{CoreEvent, PlaybackState};
 pub use inner::{AuthStatus, Core, CoreOptions};
 pub use kura::KuraFront;
-pub use library::{EpisodeRow, HomeShelves, LibraryRow};
+pub use library::{EpisodeRow, HomeShelves, LibraryRow, Showcase};
 pub use mapping_ops::{MatchOutcome, Sequel};
 pub use sync::{SyncDecision, SyncDirection, SyncRow};
 pub use sync_ops::SyncReport;
@@ -43,6 +43,6 @@ pub use musubi_player::{
     PlayerSession, SessionHandle,
 };
 pub use musubi_store::{
-    AniListLoginFlow, Config, OutboxItem, OutboxOp, Paths, PlayerConfig, ReviewCandidate,
-    ReviewItem, SkipMode, SyncLogEntry, ViewConfig, ViewMode, ViewSize,
+    AniListLoginFlow, BannerSource, Config, OutboxItem, OutboxOp, Paths, PlayerConfig,
+    ReviewCandidate, ReviewItem, SkipMode, SyncLogEntry, ViewConfig, ViewMode, ViewSize,
 };

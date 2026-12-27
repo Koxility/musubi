@@ -14,6 +14,8 @@ use crate::theme;
 pub enum ImageKey {
     Poster(String),
     Backdrop(String),
+    /// A blurred copy of the backdrop, for the glass of the bar.
+    Frost(String),
     /// The profile picture of this Jellyfin user on this server.
     Avatar(String),
     /// The title of a Jellyfin item as a picture, where the server has one.
@@ -58,6 +60,7 @@ async fn fetch(core: &Core, key: &ImageKey) -> Result<(PathBuf, Handle), String>
     let path = match key {
         ImageKey::Poster(id) => core.poster(id).await,
         ImageKey::Backdrop(id) => core.backdrop(id).await,
+        ImageKey::Frost(id) => core.frosted_backdrop(id).await,
         ImageKey::Avatar(_) => core.avatar().await,
         ImageKey::Logo(id) => core.logo(id).await,
         ImageKey::Cover(url) => core.cover(url).await,

@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use musubi_core::domain::{
     EntryPatch, ItemKind, KuraOrder, KuraOrdered, KuraPick, KuraSite, LibraryItem, ListEntry,
-    ListStatus, Mapping, MappingSource, MediaKind, Previews, Segment, SegmentKind, resolve_episode,
+    ListStatus, Mapping, MappingSource, MediaKind, Previews, Segment, SegmentKind, Trailer,
+    resolve_episode,
 };
 use musubi_core::{
     Config, Core, CoreError, CoreEvent, CoreOptions, EndReason, InstallKind, MatchOutcome,
@@ -2568,4 +2569,152 @@ async fn a_refused_kura_key_is_not_kept() {
     assert!(result.is_err());
     assert!(core.auth_status().kura.is_none());
     assert!(core.config().kura.url.is_none());
+}
+
+fn show_item(id: &str, extra: Value) -> Value {
+    let mut item = json!({
+        "Id": id, "Name": id, "Type": "Series", "Genres": ["Animation", "Drama"],
+        "BackdropImageTags": ["b"], "ChildCount": 2, "RecursiveItemCount": 24
+    });
+    item.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    item
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trailer_plays_without_telling_jellyfin_or_anilist() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    Mock::given(path("/Items/s1/LocalTrailers"))
+        .respond_with(ok(
+            json!([{"Id": "t1", "Name": "Trailer", "Type": "Trailer"}]),
+        ))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(path("/Items/s2/LocalTrailers"))
+        .respond_with(ok(json!([])))
+        .mount(&jellyfin)
+        .await;
+    Mock::given(path("/Items/t1/PlaybackInfo"))
+        .respond_with(ok(
+            json!({"MediaSources": [{"Id": "ms", "SupportsDirectStream": true}]}),
+        ))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let player = Arc::new(ScriptedPlayer::default());
+    let core = core_with_player(dir.path(), &anilist, Some(player.clone())).await;
+    let mut events = core.subscribe();
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+    core.set_mappings("s1", vec![mapping()]).await.unwrap();
+
+    assert!(core.play_trailer("s2", "Other").await.is_err());
+    assert!(!core.is_playing());
+
+    core.play_trailer("s1", "Show").await.unwrap();
+    assert!(core.is_playing());
+    {
+        let opened = player.opened.lock().unwrap();
+        assert_eq!(opened[0].first.title, "Show · Trailer");
+        assert!(opened[0].first.url.expose_secret().contains("/Videos/t1/"));
+    }
+    // The script pauses, then plays to the very end.
+    for _ in 0..2 {
+        core.player_command(PlayerCommand::TogglePause)
+            .await
+            .unwrap();
+    }
+    wait_event(&mut events, |e| matches!(e, CoreEvent::PlaybackEnded)).await;
+    assert!(!core.is_playing());
+
+    let reports = jellyfin
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| {
+            let path = r.url.path();
+            path.starts_with("/Sessions/") || path.starts_with("/UserPlayedItems/")
+        })
+        .count();
+    assert_eq!(reports, 0);
+    assert!(core.pending_writes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn home_shows_its_shelves_even_without_the_favorites_or_a_genre() {
+    let dir = tempfile::tempdir().unwrap();
+    let jellyfin = mock_jellyfin().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let next = json!({"Id": "e1", "Type": "Episode", "SeriesId": "s1", "SeriesName": "Show"});
+    for (route, body) in [
+        (
+            "/UserViews",
+            json!({"Items": [{"Id": "films", "Name": "Filme"}, {"Id": "ani", "Name": "Anime"}]}),
+        ),
+        ("/UserItems/Resume", json!({"Items": []})),
+        ("/Shows/NextUp", json!({"Items": [next]})),
+        ("/Items/Latest", json!([show_item("s1", json!({}))])),
+    ] {
+        Mock::given(path(route))
+            .respond_with(ok(body))
+            .mount(&jellyfin)
+            .await;
+    }
+    Mock::given(path("/Items"))
+        .and(query_param("sortBy", "Random"))
+        .respond_with(ok(json!({"Items": [
+            show_item("s1", json!({"LocalTrailerCount": 1, "RemoteTrailers": [{"Url": "https://y/1"}]})),
+            show_item("s2", json!({"RemoteTrailers": [{"Url": "file:///etc"}, {"Url": "https://y/2"}]})),
+            show_item("s3", json!({"Type": "Movie"})),
+        ]})))
+        .mount(&jellyfin)
+        .await;
+    // Favorites and genres.
+    Mock::given(path("/Items"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&jellyfin)
+        .await;
+    let anilist = mock_anilist(json!([])).await;
+    let core = core(dir.path(), &anilist).await;
+    core.login_jellyfin(&jellyfin.uri(), "eden", &SecretString::from("pw"))
+        .await
+        .unwrap();
+
+    let shelves = core.home().await.unwrap();
+    assert_eq!(shelves.continue_watching.len(), 1);
+    assert_eq!(shelves.latest.len(), 1);
+    assert!(shelves.favorites.is_empty());
+
+    let showcase = core.showcase().await.unwrap();
+    assert!(showcase.genres.is_empty());
+    let trailers: Vec<Option<Trailer>> =
+        showcase.banner.iter().map(|f| f.trailer.clone()).collect();
+    assert_eq!(
+        trailers,
+        [
+            Some(Trailer::File),
+            Some(Trailer::Web("https://y/2".into())),
+            None
+        ]
+    );
+    let counts: Vec<_> = showcase
+        .banner
+        .iter()
+        .map(|f| (f.seasons, f.episodes))
+        .collect();
+    assert_eq!(
+        counts,
+        [(Some(2), Some(24)), (Some(2), Some(24)), (None, None)]
+    );
+    let requests = jellyfin.received_requests().await.unwrap();
+    let draw = requests
+        .iter()
+        .find(|r| r.url.query().is_some_and(|q| q.contains("sortBy=Random")))
+        .unwrap();
+    assert!(draw.url.query().unwrap().contains("parentId=ani"));
 }

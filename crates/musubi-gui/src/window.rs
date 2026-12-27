@@ -95,6 +95,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 return quit(app);
             }
             app.window = None;
+            app.home.hero.stop();
             let core = app.core.clone();
             let explain = Task::perform(async move { core.explain_background().await }, |()| {
                 Message::Window(Msg::Nothing)

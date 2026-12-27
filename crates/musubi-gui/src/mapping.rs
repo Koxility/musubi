@@ -567,7 +567,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     )]
     .spacing(theme::S5)
     .padding(iced::Padding {
-        top: theme::S2,
+        top: 0.0,
         right: ui::PAGE_PADDING,
         bottom: theme::S6,
         left: ui::PAGE_PADDING,

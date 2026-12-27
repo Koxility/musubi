@@ -6,12 +6,15 @@ use iced::widget::{
     Column, Row, Space, button, center, column, container, image, mouse_area, opaque, pick_list,
     progress_bar, row, scrollable, sensor, space, stack, svg, text, text_input, toggler, tooltip,
 };
-use iced::{Center, Color, ContentFit, Element, Fill, FillPortion, Length, Padding, Task};
+use iced::{
+    Center, Color, ContentFit, Element, Fill, FillPortion, Length, Padding, Size, Task, Vector,
+};
 
 use musubi_core::{ViewConfig, ViewMode, ViewSize};
 
 use crate::icons::Icon;
 use crate::images::{ImageCache, ImageKey};
+use crate::motion::{self, Marker};
 use crate::theme::{self, S1, S2, S3, S4, S5, S6};
 
 pub use crate::theme::SEMIBOLD;
@@ -20,7 +23,7 @@ pub use crate::theme::SEMIBOLD;
 pub type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
 
 /// Seitenrand, den alle Seiten ohne Titelbild teilen.
-pub const PAGE_PADDING: f32 = S6;
+pub const PAGE_PADDING: f32 = theme::S7;
 
 // Icons ---------------------------------------------------------------------------------
 
@@ -89,25 +92,6 @@ pub fn icon_label<'a, M: Clone + 'a>(
     )
     .padding([10, 22])
     .style(style)
-    .on_press(message)
-    .into()
-}
-
-/// The main action on the Home hero: a large light pill.
-pub fn hero_action<'a, M: Clone + 'a>(glyph: Icon, label: &'a str, message: M) -> Element<'a, M> {
-    button(
-        row![
-            icon(glyph, 22.0, theme::BG),
-            text(label)
-                .size(theme::T_TITLE)
-                .font(SEMIBOLD)
-                .color(theme::BG)
-        ]
-        .spacing(S2)
-        .align_y(Center),
-    )
-    .padding([13, 30])
-    .style(theme::primary_pill)
     .on_press(message)
     .into()
 }
@@ -395,6 +379,41 @@ pub fn chip<'a, M: Clone + 'a>(
 }
 
 /// Tabs, the active one underlined in the cord colour.
+/// The main tabs of a page on a track of their own. `from` is the tab the mark comes from
+/// when the page is new on screen.
+pub fn page_tabs<'a, M: Clone + 'a>(
+    items: impl IntoIterator<Item = (Icon, String, bool, M)>,
+    from: Option<usize>,
+) -> Element<'a, M> {
+    let items: Vec<_> = items.into_iter().collect();
+    let on = items.iter().position(|(_, _, active, _)| *active);
+    let tabs = items.into_iter().map(|(glyph, label, active, message)| {
+        let color = if active { theme::TEXT } else { theme::TEXT_2 };
+        button(
+            row![
+                icon(glyph, 16.0, color),
+                text(label).size(theme::T_BODY).font(theme::MEDIUM),
+            ]
+            .spacing(S2)
+            .align_y(Center),
+        )
+        .padding([7.0, 13.0])
+        .style(theme::tab_item(active))
+        .on_press(message)
+        .into()
+    });
+    let marked = motion::marked(
+        row(tabs).spacing(2),
+        Marker {
+            on,
+            from,
+            fill: theme::LINE,
+            radius: theme::RADIUS,
+        },
+    );
+    container(marked).padding(S1).style(theme::tab_track).into()
+}
+
 pub fn tabs<'a, M: Clone + 'a>(
     items: impl IntoIterator<Item = (String, bool, M)>,
     cord: Color,
@@ -613,22 +632,25 @@ pub fn title_art<'a, M: Clone + 'a>(
     images: &'a ImageCache,
     item_id: &str,
     name: &str,
+    size: Size,
+    opacity: f32,
     want: fn(ImageKey) -> M,
 ) -> Element<'a, M> {
     let key = ImageKey::Logo(item_id.to_owned());
     let content: Element<'a, M> = match images.get(&key) {
         Some(handle) => container(
             image(handle.clone())
-                .opacity(images.opacity(&key))
+                .opacity(images.opacity(&key) * opacity)
                 .content_fit(ContentFit::Contain),
         )
-        .max_width(440)
-        .max_height(150)
+        .max_width(size.width)
+        .max_height(size.height)
         .into(),
         None => container(
             text(ellipsize(name, 70))
                 .size(theme::T_HERO)
                 .font(theme::DISPLAY)
+                .color(theme::alpha(theme::TEXT, opacity))
                 .line_height(1.08),
         )
         .max_width(760)
@@ -779,7 +801,6 @@ pub fn shelf<'a, M: Clone + 'a>(
         on_hover,
         on_scroll,
     } = events;
-    let count = items.len();
     // Cards have their own inset; their picture should still line up with the heading.
     let cards = Padding {
         left: padding.left - card_inset,
@@ -789,25 +810,17 @@ pub fn shelf<'a, M: Clone + 'a>(
     let arrow = |glyph, label, step: f32| {
         icon_button(
             glyph,
-            17.0,
+            18.0,
             theme::TEXT,
             Some(on_step(id, step)),
             label,
-            theme::ghost_button,
+            theme::over_picture,
         )
     };
-    let heading = row![
-        text(title)
-            .size(theme::T_SECTION)
-            .font(theme::DISPLAY)
-            .color(theme::TEXT),
-        text(count.to_string())
-            .size(theme::T_BODY)
-            .font(theme::MEDIUM)
-            .color(theme::TEXT_3),
-    ]
-    .spacing(S2)
-    .align_y(iced::Bottom);
+    let heading = text(title)
+        .size(theme::T_SHELF)
+        .font(theme::DISPLAY)
+        .color(theme::TEXT);
     // No bar: the arrows, dragging and the wheel move a shelf.
     let bar = Scrollbar::hidden();
     column![
@@ -908,7 +921,12 @@ pub const CARD_INSET: f32 = S2;
 /// Rows of cover cards.
 pub fn card_grid<'a, M: 'a>(columns: usize, cards: Vec<Element<'a, M>>) -> Element<'a, M> {
     let mut lines = Column::new().spacing(S2);
-    let mut cards = cards.into_iter().peekable();
+    let cards = cards.into_iter().enumerate();
+    let mut cards = cards
+        .map(|(index, card)| {
+            motion::rise(card, index / columns.max(1) * 3 + index % columns.max(1))
+        })
+        .peekable();
     while cards.peek().is_some() {
         let line = cards.by_ref().take(columns);
         lines = lines.push(row(line).spacing(S1));
@@ -977,7 +995,7 @@ pub fn bar<'a, M: 'a>(fraction: f32, color: Color, height: f32) -> Element<'a, M
 
 /// Leere Seite mit Icon, Aussage und nächstem Schritt.
 pub fn empty_state<'a, M: 'a>(glyph: Icon, title: &'a str, hint: &'a str) -> Element<'a, M> {
-    center(
+    container(
         column![
             icon(glyph, 36.0, theme::TEXT_3),
             text(title)
@@ -989,7 +1007,8 @@ pub fn empty_state<'a, M: 'a>(glyph: Icon, title: &'a str, hint: &'a str) -> Ele
         .spacing(S2)
         .align_x(Center),
     )
-    .padding(S6)
+    .center_x(Fill)
+    .padding([140.0, S6])
     .into()
 }
 
@@ -1015,6 +1034,7 @@ pub fn modal<'a, M: 'a>(
     .max_height(780)
     .padding(S5)
     .style(theme::dialog);
+    let dialog = motion::pop(dialog, Vector::new(0.0, 18.0));
     opaque(center(dialog).padding(S5).style(theme::dim))
 }
 
@@ -1047,15 +1067,15 @@ pub fn toast<'a, M: 'a>(message: &'a str, ok: bool) -> Element<'a, M> {
     } else {
         (Icon::Question, theme::BAD)
     };
-    container(
+    let body = container(
         row![icon(glyph, 16.0, color), text(message).size(theme::T_SMALL)]
             .spacing(S2)
             .align_y(Center),
     )
     .padding([S3, S4])
     .max_width(520)
-    .style(theme::toast(ok))
-    .into()
+    .style(theme::toast(ok));
+    motion::pop(body, Vector::new(40.0, 0.0))
 }
 
 /// Führt ein Kernergebnis in eine Nachricht über.

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use musubi_domain::{Episode, ItemKind, LibraryItem, Previews, Segment, SegmentKind, ShelfItem};
+use musubi_domain::{
+    Episode, Featured, ItemKind, LibraryItem, Previews, Segment, SegmentKind, ShelfItem, Trailer,
+};
 use serde::Deserialize;
 
 use crate::{TICKS_PER_SECOND, provider_map, ticks_to_secs};
@@ -147,6 +149,16 @@ pub struct ItemDto {
     pub series_name: Option<String>,
     pub index_number: Option<u32>,
     pub parent_index_number: Option<u32>,
+    pub child_count: Option<u32>,
+    pub recursive_item_count: Option<u32>,
+    pub local_trailer_count: Option<u32>,
+    pub remote_trailers: Option<Vec<MediaUrlDto>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaUrlDto {
+    pub url: Option<String>,
 }
 
 impl ItemDto {
@@ -185,6 +197,33 @@ impl ItemDto {
             unplayed_count: user.unplayed_item_count,
             position_secs: ticks_to_secs(user.playback_position_ticks),
             favorite: user.is_favorite,
+        })
+    }
+
+    /// A file on the server wins over a link, because it plays inside Musubi.
+    fn trailer(&self) -> Option<Trailer> {
+        if self.local_trailer_count.is_some_and(|count| count > 0) {
+            return Some(Trailer::File);
+        }
+        // The address comes from metadata providers and goes to the desktop's URL opener.
+        self.remote_trailers
+            .iter()
+            .flatten()
+            .filter_map(|trailer| trailer.url.as_deref())
+            .find(|url| url.starts_with("https://") || url.starts_with("http://"))
+            .map(|url| Trailer::Web(url.to_owned()))
+    }
+
+    pub fn into_featured(self) -> Option<Featured> {
+        let trailer = self.trailer();
+        let (seasons, episodes) = (self.child_count, self.recursive_item_count);
+        let item = self.into_library_item()?;
+        let series = item.kind == ItemKind::Series;
+        Some(Featured {
+            seasons: seasons.filter(|n| series && *n > 0),
+            episodes: episodes.filter(|n| series && *n > 0),
+            trailer,
+            item,
         })
     }
 

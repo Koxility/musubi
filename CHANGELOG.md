@@ -4,6 +4,25 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Home opens with a large banner of random titles from your library.
+- Watch, see the trailer or mark a favorite right from the banner.
+- Trailers on your server play silently in the banner; links open in the browser.
+- Home has rows for your favorites and two random genres.
+- Choose the banner's library and turn off its trailers under *Appearance* in *Settings*.
+- *Reduce motion* in *Settings* turns the new animations off.
+- The library can be sorted in both directions.
+
+### Changed
+
+- The bar is a single glass pill, and every page scrolls underneath it.
+- The pages of an area are now tabs at the top of the page.
+- *Next up* is now part of *Continue Watching*.
+- The library has larger posters, starts with the newest titles and tucks its filters away.
+- *Downloads* is a tab next to your libraries.
+- Posters, tabs, menus and dialogs move, and the setup has a new animated look.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

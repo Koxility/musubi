@@ -195,5 +195,5 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         .padding([theme::S1, theme::S3])
         .width(Fill)
         .style(theme::surface);
-    page(header, ui::scroll(padded(content.push(list))))
+    page(header, padded(content.push(list)))
 }

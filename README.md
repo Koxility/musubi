@@ -21,7 +21,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 
 **Watch** — everything around Jellyfin, marked red in the app.
 
-- A home screen with what to continue, what is next up and what was added recently.
+- A home screen with a banner of random titles from your library, what to continue, what was added recently, your favorites and two genres.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
 - A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
 - Preview pictures while you seek, if your server has them.
@@ -152,7 +152,7 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 
 | Page | What it is for |
 |---|---|
-| **Home** | The episode to continue, then rows for continue watching, next up and recently added |
+| **Home** | A banner with random titles, then rows for what to continue, what is new, your favorites and two genres |
 | **Library** | Browse, search and filter your Jellyfin library and your favorites; open a title for its seasons, episodes and AniList entry |
 | **AniList** | Airing titles, everything in progress, and your anime and manga lists with editing and `+1` |
 | **Profile** | Your AniList statistics for anime and manga |
@@ -164,9 +164,11 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
 | **Settings** | Accounts, sync and playback options, and updates |
 
-The bar at the top has four areas: *Home*, *Library*, *AniList* and, with a server connected, *Kura*. The pages of the current area stand at the left of the bar, or below it in a narrow window. Your Jellyfin picture at the right opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
+The bar at the top has four areas: *Home*, *Library*, *AniList* and, with a server connected, *Kura*. The pages of an area are tabs at the top of the page; in the library these are your libraries, *Favorites* and *Downloads*. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
 
-Library and AniList have a view switch at the top right: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel, the arrows in the row header or the thin bar below the cards.
+The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Appearance* you choose the library for the banner, turn off trailers in it, or turn off the animations with *Reduce motion*.
+
+Library (under *Filters*) and AniList have a view switch: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel or the arrows in the row header.
 
 ### Kura
 

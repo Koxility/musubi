@@ -1,7 +1,11 @@
 //! Guided setup, over the whole window: one step for each service, then a summary.
 
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, opaque, row, scrollable, stack, text};
-use iced::{Center, Color, Element, Fill, FillPortion, Shrink, Task};
+use iced::{Center, Color, Element, Fill, FillPortion, Shrink, Task, Vector};
 use musubi_core::domain::KuraAccount;
 use musubi_core::{AuthStatus, Config, Core};
 use secrecy::SecretString;
@@ -9,7 +13,14 @@ use secrecy::SecretString;
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
-use crate::{logo, quick_connect, settings, theme, ui};
+use crate::motion::{self, Entrance, Lights, Marker};
+use crate::{hero, logo, quick_connect, settings, theme, ui};
+
+/// How long the knot of the logo takes, and the farewell at the end.
+const TYING: Duration = Duration::from_millis(1100);
+const FAREWELL: Duration = Duration::from_millis(1100);
+/// Parts of the text that come in one after another.
+const PARTS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -107,6 +118,15 @@ pub struct State {
     again: bool,
     auto_sync: bool,
     message: Option<(String, bool)>,
+    /// Counts the steps shown; every one comes in anew.
+    shown: u64,
+    /// The last step was a step back, so this one comes from the other side.
+    backwards: bool,
+    /// When this step came on, and when the logo began to tie its knot.
+    entered: Instant,
+    tied: Instant,
+    /// Set once the setup is done and says goodbye.
+    leaving: Option<Instant>,
 }
 
 /// Credentials of a Jellyfin login. An API key takes precedence over the password.
@@ -165,13 +185,41 @@ impl State {
             again: false,
             auto_sync: config.sync.auto_sync,
             message: None,
+            shown: 0,
+            backwards: false,
+            entered: Instant::now(),
+            tied: Instant::now(),
+            leaving: None,
         }
     }
 
     fn go(&mut self, step: Step) {
+        let place = |step| Step::ALL.iter().position(|s| *s == step);
+        self.backwards = place(step) < place(self.step);
+        self.shown += 1;
+        self.entered = Instant::now();
+        // At the end the two cords come together once more.
+        if step == Step::Sync {
+            self.tied = self.entered;
+        }
         self.step = step;
         self.again = false;
         self.message = None;
+    }
+
+    /// Whether something moves that is drawn from the app's frame clock.
+    pub fn moving(&self, now: Instant) -> bool {
+        self.leaving.is_some()
+            || now.saturating_duration_since(self.tied) < TYING
+            || motion::staggered(now.saturating_duration_since(self.entered), PARTS) < 1.0
+    }
+
+    /// How far the farewell has come, from 0 to 1.
+    fn farewell(&self, now: Instant) -> f32 {
+        self.leaving.map_or(0.0, |since| {
+            let passed = now.saturating_duration_since(since).as_secs_f32();
+            (passed / FAREWELL.as_secs_f32()).min(1.0)
+        })
     }
 
     fn info(&mut self, text: &str) {
@@ -209,6 +257,8 @@ pub enum Msg {
     Again,
     Back,
     Next,
+    /// The farewell is over.
+    Leave,
     Close,
 }
 
@@ -231,6 +281,7 @@ fn finish(app: &mut App, auto_sync: Option<bool>) -> Task<Message> {
         }
         Err(error) => {
             if let Some(state) = &mut app.setup {
+                state.leaving = None;
                 state.error(error.to_string());
             }
         }
@@ -242,12 +293,28 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     let core = app.core.clone();
     match msg {
         Msg::Close => return finish(app, None),
-        Msg::Next if app.setup.as_ref().is_some_and(|s| s.step == Step::Sync) => {
+        Msg::Next if app.setup.as_ref().is_some_and(|s| s.leaving.is_some()) => {
+            return Task::none();
+        }
+        Msg::Next
+            if !motion::reduced() && app.setup.as_ref().is_some_and(|s| s.step == Step::Sync) =>
+        {
+            app.frame = Instant::now();
+            if let Some(state) = &mut app.setup {
+                state.leaving = Some(app.frame);
+            }
+            return Task::perform(tokio::time::sleep(FAREWELL), |()| {
+                Message::Setup(Msg::Leave)
+            });
+        }
+        Msg::Next | Msg::Leave if app.setup.as_ref().is_some_and(|s| s.step == Step::Sync) => {
             let auto_sync = app.setup.as_ref().map(|s| s.auto_sync);
             let task = finish(app, auto_sync);
             // The button promises something to watch.
             return if app.setup.is_none() && app.auth.jellyfin_user.is_some() {
-                Task::batch([task, Task::done(Message::Navigate(Page::Home))])
+                // The banner makes its entrance where the user can see it.
+                let banner = hero::enter(app);
+                Task::batch([task, banner, Task::done(Message::Navigate(Page::Home))])
             } else {
                 task
             };
@@ -358,7 +425,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Again => state.again = true,
         Msg::Back => state.go(state.step.previous()),
         Msg::Next => state.go(state.step.next()),
-        Msg::Close | Msg::LoggedIn(Ok(_)) | Msg::KuraConnected(Ok(_)) => {}
+        Msg::Leave | Msg::Close | Msg::LoggedIn(Ok(_)) | Msg::KuraConnected(Ok(_)) => {}
     }
     Task::none()
 }
@@ -423,11 +490,29 @@ fn kura_form(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// A mark that springs up, `wait` short beats after the step came on.
+fn check_or<'a>(glyph: Icon, size: f32, color: Color, wait: u32) -> Element<'a, Msg> {
+    motion::enter(
+        ui::icon(glyph, size, color),
+        Entrance {
+            scale: 0.0,
+            delay: Duration::from_millis(90) * wait,
+            duration: Duration::from_millis(480),
+            spring: true,
+            ..Entrance::default()
+        },
+    )
+}
+
+fn check<'a>(size: f32, color: Color, wait: u32) -> Element<'a, Msg> {
+    check_or(Icon::CheckCircle, size, color, wait)
+}
+
 /// A service that is connected: who as, and a way to log in differently.
 fn connected<'a>(step: Step, detail: String) -> Element<'a, Msg> {
     column![
         row![
-            ui::icon(Icon::CheckCircle, 26.0, step.cord()),
+            check(26.0, step.cord(), 1),
             column![
                 text(format!("{} is connected", step.name()))
                     .size(theme::T_CARD)
@@ -456,14 +541,15 @@ fn detail(step: Step, auth: &AuthStatus) -> String {
 }
 
 fn summary<'a>(state: &'a State, auth: &AuthStatus) -> Element<'a, Msg> {
-    let services = [Step::Jellyfin, Step::AniList, Step::Kura].map(|step| {
+    let services = [Step::Jellyfin, Step::AniList, Step::Kura];
+    let services = services.into_iter().enumerate().map(|(index, step)| {
         let (glyph, color, words) = if step.connected(auth) {
             (Icon::CheckCircle, step.cord(), theme::TEXT)
         } else {
             (Icon::Close, theme::TEXT_3, theme::TEXT_3)
         };
         row![
-            ui::icon(glyph, 18.0, color),
+            check_or(glyph, 18.0, color, 2 + 3 * index as u32),
             text(step.name())
                 .size(theme::T_BODY)
                 .font(theme::MEDIUM)
@@ -504,7 +590,6 @@ fn steps<'a>(current: Step, auth: &AuthStatus) -> Element<'a, Msg> {
                 .color(if active { step.cord() } else { theme::TEXT_3 })
                 .into()
         };
-        let fill = theme::alpha(theme::TEXT, if active { 0.13 } else { 0.0 });
         container(
             row![
                 mark,
@@ -517,13 +602,38 @@ fn steps<'a>(current: Step, auth: &AuthStatus) -> Element<'a, Msg> {
             .align_y(Center),
         )
         .padding([7.0, 14.0])
-        .style(theme::solid(fill, theme::PILL))
         .into()
     });
-    container(row(steps).spacing(2))
+    let steps = motion::marked(
+        row(steps).spacing(2),
+        Marker {
+            on: Step::ALL.iter().position(|step| *step == current),
+            from: None,
+            fill: theme::alpha(theme::TEXT, 0.13),
+            radius: theme::PILL,
+        },
+    );
+    container(steps)
         .padding(theme::S1)
-        .style(theme::bar)
+        .style(theme::pill_track)
         .into()
+}
+
+/// The lights of the page for a step: the colour of its service, both cords at the end.
+fn lights<'a>(step: Step, gather: bool) -> Element<'a, Msg> {
+    static LIGHTS: LazyLock<[Handle; 3]> =
+        LazyLock::new(|| [theme::WATCH, theme::TRACK, theme::KURA].map(motion::light));
+    let weights = match step {
+        Step::Jellyfin => [1.0, 0.12, 0.12],
+        Step::AniList => [0.12, 1.0, 0.12],
+        Step::Kura => [0.12, 0.12, 1.0],
+        Step::Sync => [0.95, 0.95, 0.0],
+    };
+    Lights {
+        colors: LIGHTS.iter().cloned().zip(weights).collect(),
+        gather,
+    }
+    .into()
 }
 
 /// The setup, to be laid over everything.
@@ -544,10 +654,36 @@ pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
             ui::muted(message.as_str())
         }
     });
+    // Everything of a step comes in from the side it lies on.
+    let side = if state.backwards { -1.0 } else { 1.0 };
+    let elapsed = app.frame.saturating_duration_since(state.entered);
+    let farewell = state.farewell(app.frame);
+    let seen = |part| motion::staggered(elapsed, part) * (1.0 - farewell * 2.0).max(0.0);
+    let part = |index: u32, content: Element<'a, Msg>| {
+        motion::enter(
+            content,
+            Entrance {
+                from: Vector::new(48.0 * side, 0.0),
+                delay: motion::STAGGER * index,
+                key: state.shown,
+                ..Entrance::default()
+            },
+        )
+    };
     let card = container(column![form].push(message).spacing(theme::S3))
         .padding(theme::S5)
         .width(Fill)
         .style(theme::dialog);
+    let card = motion::enter(
+        card,
+        Entrance {
+            from: Vector::new(150.0 * side, 0.0),
+            scale: 0.93,
+            duration: Duration::from_millis(560),
+            key: state.shown,
+            ..Entrance::default()
+        },
+    );
 
     let (headline, pitch) = match step {
         Step::Sync if auth.jellyfin_user.is_some() && auth.anilist_logged_in => (
@@ -568,16 +704,36 @@ pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
         .push((step != Step::Jellyfin).then(|| ui::secondary("Back", Msg::Back)))
         .push(next)
         .spacing(theme::S2);
+    let tying = app
+        .frame
+        .saturating_duration_since(state.tied)
+        .as_secs_f32();
+    let tying = if motion::reduced() {
+        1.0
+    } else {
+        motion::ease_out(tying / TYING.as_secs_f32())
+    };
+    let mark = logo::tying(92.0, tying);
     let words = column![
-        text(headline)
-            .size(theme::T_HERO)
-            .font(theme::DISPLAY)
-            .line_height(1.1),
-        text(pitch)
-            .size(theme::T_CARD)
-            .line_height(1.55)
-            .color(theme::alpha(theme::TEXT, 0.8)),
-        actions,
+        mark,
+        part(
+            1,
+            text(headline)
+                .size(theme::T_HERO)
+                .font(theme::DISPLAY)
+                .line_height(1.1)
+                .color(theme::alpha(theme::TEXT, seen(1)))
+                .into()
+        ),
+        part(
+            2,
+            text(pitch)
+                .size(theme::T_CARD)
+                .line_height(1.55)
+                .color(theme::alpha(theme::TEXT, 0.8 * seen(2)))
+                .into()
+        ),
+        part(3, actions.into()),
     ]
     .spacing(theme::S5);
     let content = container(
@@ -596,7 +752,7 @@ pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
         left: ui::PAGE_PADDING,
     });
     let top = row![
-        container(logo::mark(34.0)).width(Fill),
+        Space::new().width(Fill),
         steps(step, auth),
         container(ui::quiet("Set up later", Msg::Close))
             .width(Fill)
@@ -612,26 +768,23 @@ pub fn dialog<'a>(app: &'a App, state: &'a State) -> Element<'a, Message> {
     )
     .height(Fill)
     .align_y(Center);
-    let to = if step == Step::Sync {
-        theme::TRACK
-    } else {
-        theme::BG
+    let fill = |style: fn(&iced::Theme) -> container::Style| {
+        container(Space::new())
+            .width(Fill)
+            .height(Fill)
+            .style(style)
     };
-    let from = if step == Step::Sync {
-        theme::WATCH
-    } else {
-        step.cord()
-    };
+    // In the end everything sinks into the dark, from which Home comes up.
+    let veil = ((farewell - 0.45) / 0.55).max(0.0);
     let page: Element<'a, Msg> = stack![
-        container(Space::new())
-            .width(Fill)
-            .height(Fill)
-            .style(theme::tinted(from, to, 0.0)),
-        container(Space::new())
-            .width(Fill)
-            .height(Fill)
-            .style(theme::sink),
+        fill(theme::page),
+        lights(step, state.leaving.is_some()),
+        fill(theme::dusk),
         column![top, body],
+        container(Space::new())
+            .width(Fill)
+            .height(Fill)
+            .style(theme::veil(veil)),
     ]
     .into();
     opaque(page.map(Message::Setup))

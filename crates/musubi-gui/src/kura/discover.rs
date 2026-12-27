@@ -7,7 +7,7 @@ use musubi_core::domain::{KuraRelease, KuraTitle, kura_episode_code};
 use super::{Msg, in_library, inset, languages, note, padded_grids, want};
 use crate::app::App;
 use crate::icons::Icon;
-use crate::{theme, ui};
+use crate::{motion, theme, ui};
 
 /// Narrowest cover; the cards of a line share its width.
 const COVER_MIN: f32 = 156.0;
@@ -217,7 +217,7 @@ fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32) -> Element<'a,
     } else {
         ui::muted("")
     };
-    button(
+    let card = button(
         column![
             ui::picture(
                 &app.images,
@@ -235,9 +235,9 @@ fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32) -> Element<'a,
         .width(width),
     )
     .padding(ui::CARD_INSET)
-    .style(theme::card_button)
-    .on_press(Msg::Open(title.clone(), None))
-    .into()
+    .style(theme::bare)
+    .on_press(Msg::Open(title.clone(), None));
+    motion::lift(card)
 }
 
 /// Two rows of covers, however wide the window is.
@@ -269,7 +269,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     }
     top = top.push(container(search(app)).max_width(SEARCH));
     let top = container(top).center_x(Fill).padding(iced::Padding {
-        top: theme::S6,
+        top: 0.0,
         right: ui::PAGE_PADDING,
         bottom: theme::S5,
         left: ui::PAGE_PADDING,
@@ -303,5 +303,5 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     } else {
         note(state.front_error.as_deref(), "Loading from Kura…")
     };
-    ui::scroll(column![top, below])
+    column![top, below].into()
 }
