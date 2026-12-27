@@ -1018,28 +1018,31 @@ fn poster_card<'a>(
             .style(theme::bare)
             .on_press(Msg::Open(item.clone()))
     };
-    // Top right the state in Jellyfin, bottom left the connection to AniList, bottom right
-    // whether it is on this computer.
-    let picture = open(Element::from(stack![
-        image,
-        container(watch_mark(item))
-            .width(width)
-            .padding(theme::S2)
-            .align_right(width),
-        container(track_mark(row_data, theme::alpha(theme::BG, 0.82)))
+    // Top right the state in Jellyfin, bottom left a match that waits for the user, bottom
+    // right whether it is on this computer.
+    let picture =
+        open(Element::from(stack![
+            image,
+            container(watch_mark(item))
+                .width(width)
+                .padding(theme::S2)
+                .align_right(width),
+            container(row_data.unsure.then(|| {
+                poster_mark(Icon::Question, theme::WARN, theme::alpha(theme::BG, 0.82))
+            }))
             .width(width)
             .height(height)
             .padding(theme::S2)
             .align_y(Bottom),
-        container(local.then(|| {
-            poster_mark(Icon::Downloaded, theme::TEXT, theme::alpha(theme::BG, 0.82))
-        }))
-        .width(width)
-        .height(height)
-        .padding(theme::S2)
-        .align_x(iced::Right)
-        .align_y(Bottom),
-    ]));
+            container(local.then(|| {
+                poster_mark(Icon::Downloaded, theme::TEXT, theme::alpha(theme::BG, 0.82))
+            }))
+            .width(width)
+            .height(height)
+            .padding(theme::S2)
+            .align_x(iced::Right)
+            .align_y(Bottom),
+        ]));
     let words = column![
         text(ui::ellipsize(&item.name, fits))
             .size(title_size)
