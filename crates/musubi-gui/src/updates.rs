@@ -6,11 +6,13 @@ use iced::{Center, Element, Task};
 use musubi_core::{InstallKind, Update, UpdateOutcome, Version};
 
 use crate::app::{App, Message};
-use crate::{theme, ui};
+use crate::{theme, ui, window};
 
 #[derive(Default)]
 pub struct State {
     status: Status,
+    /// An update was started here, so the app goes on as the new version once it is in place.
+    restart: bool,
     manual: Option<Manual>,
 }
 
@@ -41,6 +43,8 @@ pub enum Msg {
     OpenPage,
     CopyCommand,
     CloseDialog,
+    /// The new version is ready to take over, or it does not start.
+    Ready(Result<(), String>),
 }
 
 impl State {
@@ -91,15 +95,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             match result {
                 Ok(UpdateOutcome::Installed) => {
                     app.updates.status = Status::Installed;
+                    app.updates.restart = true;
                     app.toast(
-                        format!("Musubi {version} is installed. Restart Musubi to use it."),
+                        format!("Musubi {version} is installed and starts now."),
                         true,
                     );
                 }
-                Ok(UpdateOutcome::Started) => app.toast(
-                    "The update continues in the terminal window that just opened.",
-                    true,
-                ),
+                Ok(UpdateOutcome::Started) => {
+                    app.updates.restart = true;
+                    app.toast(
+                        "The update continues in a terminal. Musubi restarts once it is done.",
+                        true,
+                    );
+                }
                 Ok(UpdateOutcome::Manual { command, page }) => {
                     app.updates.manual = Some(Manual {
                         version,
@@ -123,9 +131,28 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 return iced::clipboard::write(command);
             }
         }
+        Msg::Ready(Ok(())) => return window::quit(app),
+        Msg::Ready(Err(error)) => {
+            app.updates.status = Status::Installed;
+            app.toast(format!("Restart Musubi by hand: {error}"), false);
+        }
         Msg::CloseDialog => app.updates.manual = None,
     }
     Task::none()
+}
+
+/// Goes on as the new version once it is in place and the user is not in the middle of
+/// something.
+pub fn tick(app: &mut App) -> Task<Message> {
+    if !app.updates.restart || app.is_busy() || !app.core.binary_replaced() {
+        return Task::none();
+    }
+    app.updates.restart = false;
+    let (core, hidden) = (app.core.clone(), app.window.is_none());
+    ui::perform(
+        async move { core.prepare_restart(hidden).await },
+        |result| Message::Update(Msg::Ready(result)),
+    )
 }
 
 /// The button for Settings: greyed out unless there is an update to install.
@@ -202,4 +229,25 @@ pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
         520.0,
         body.into(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::app;
+
+    #[tokio::test]
+    async fn the_app_goes_on_until_the_new_version_is_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.setup = None;
+        app.updates.restart = true;
+        // The program under test is still in its place.
+        let _ = tick(&mut app);
+        assert!(app.updates.restart);
+
+        let _ = super::update(&mut app, Msg::Ready(Err("broken".to_owned())));
+        assert!(matches!(app.updates.status, Status::Installed));
+        assert!(app.core.replacement().is_none(), "nothing takes over");
+    }
 }

@@ -30,7 +30,7 @@ const CLEAR: f32 = 0.52;
 const MOVED: f32 = 0.6;
 /// The same where nothing can be blurred behind it: dark enough for the names to stay
 /// readable on whatever passes below.
-const CLEAR_SHARP: f32 = 0.3;
+const CLEAR_SHARP: f32 = 0.66;
 const MOVED_SHARP: f32 = 0.86;
 
 /// An area of the app with the pages it holds. The first is the one the pill opens.

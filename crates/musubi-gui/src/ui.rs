@@ -90,6 +90,38 @@ pub fn icon_button<'a, M: Clone + 'a>(
     with_tip(content, label)
 }
 
+/// Marks something as watched: an empty circle that gets its check.
+pub fn watched_button<'a, M: Clone + 'a>(
+    watched: bool,
+    size: f32,
+    empty: Color,
+    message: M,
+    style: ButtonStyle,
+) -> Element<'a, M> {
+    let side = size * 1.8;
+    let check: Element<'a, M> = if watched {
+        icon(Icon::CheckCircle, size, theme::OK)
+    } else {
+        icon(Icon::Circle, size, empty)
+    };
+    let content = button(
+        center(motion::check(watched, check))
+            .width(side)
+            .height(side),
+    )
+    .padding(0)
+    .style(style)
+    .on_press(message);
+    with_tip(
+        content,
+        if watched {
+            "Mark as unwatched"
+        } else {
+            "Mark as watched"
+        },
+    )
+}
+
 /// Button mit Icon und Beschriftung, z. B. „Play“ auf der Detailseite.
 pub fn icon_label<'a, M: Clone + 'a>(
     glyph: Icon,

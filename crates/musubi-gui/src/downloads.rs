@@ -675,7 +675,7 @@ pub fn pending(app: &App) -> usize {
 /// Opens the downloads from somewhere else, e.g. a title page.
 pub fn show(app: &mut App) -> Task<Message> {
     app.settings.show(settings::Tab::Downloads);
-    Task::done(Message::Navigate(Page::Settings))
+    app.show_part(Page::Settings)
 }
 
 #[cfg(test)]

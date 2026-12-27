@@ -159,12 +159,12 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Discover** | Search the sites of your Kura server, see the latest episodes, and request a title |
 | **Calendar** | When new episodes come out this week, from Kura |
 | **Requests** | Your requests to Kura and its download queue |
-| **Search** | Find titles in your library and on Kura, or start from a genre |
+| **Search** | Find titles in your library and on Kura, by name or genre, or let it suggest something |
 | **Mapping** | Check and change which AniList entry each season belongs to |
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
 | **Settings** | Overview of connections, storage and updates; playback, the banner, downloads and accounts. Every change is saved at once |
 
-The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server connected, *Kura*. AniList and Settings list their pages in a panel on the left, which shrinks to icons in a narrow window. Kura and the library have tabs at the top of the page; in the library these are your libraries. *Downloaded* there shows only what is on this computer, and *Filters* narrows the list, for example to your favorites. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
+The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server connected, *Kura*. AniList and Settings list their pages in a panel on the left, which shrinks to icons in a narrow window. Kura and the library have tabs at the top of the page; in the library these are your libraries and *Downloaded*, which shows what is on this computer. Coming from another page, an area opens at its first tab. *Filters* narrows the list, for example to your favorites. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
 
 The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Home* you choose the library for the banner, and turn off trailers in it. *Reduce motion* under *General* turns off the animations.
 
@@ -182,9 +182,11 @@ Musubi checks GitHub for a newer release every time it starts. When one is out, 
 
 | Installed with | The button |
 |---|---|
-| `install.sh` | Downloads the release, verifies its checksum and replaces the installation. Restart Musubi afterwards. |
+| `install.sh` | Downloads the release, verifies its checksum and replaces the installation. |
 | The Arch package (`makepkg -si`) | Opens a terminal, clones the new release and rebuilds the package there with `makepkg -si`; pacman asks for your password there. |
 | Anything else, such as `cargo install` | Opens a dialog with a link to the release page. |
+
+Once the new version is in place, Musubi restarts by itself. While a video plays or a form is open, it waits until you are done.
 
 The check is a single request to `api.github.com`. It carries Musubi's version and nothing about your accounts or library.
 

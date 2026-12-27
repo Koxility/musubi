@@ -148,9 +148,40 @@ impl Core {
 
     /// Whether an update has replaced the program since it was started. Linux marks the path
     /// of a running program whose file is gone.
-    pub(crate) fn binary_replaced(&self) -> bool {
+    pub fn binary_replaced(&self) -> bool {
         std::fs::read_link("/proc/self/exe")
             .is_ok_and(|path| path.to_string_lossy().ends_with(" (deleted)"))
+    }
+
+    /// Gets ready to go on as the program an update has put in the place of this one: the
+    /// caller quits, and `main` runs [`Self::replacement`]. Fails if that program does not
+    /// even start, so a broken update does not leave the user without the app.
+    pub async fn prepare_restart(&self, hidden: bool) -> crate::Result<()> {
+        let link = tokio::fs::read_link("/proc/self/exe").await?;
+        let link = link.to_string_lossy();
+        let program = link.strip_suffix(" (deleted)").unwrap_or(&link);
+        let answer = tokio::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .await?;
+        if !answer.status.success() {
+            return Err(crate::CoreError::Update(
+                "the new version does not start".to_owned(),
+            ));
+        }
+        let mut command = std::process::Command::new(program);
+        if hidden {
+            command.args(["gui", "--hidden"]);
+        }
+        if let Ok(mut next) = self.inner.replacement.lock() {
+            *next = Some(command);
+        }
+        Ok(())
+    }
+
+    /// What to run once the app has ended, after [`Self::prepare_restart`].
+    pub fn replacement(&self) -> Option<std::process::Command> {
+        self.inner.replacement.lock().ok()?.take()
     }
 
     /// Tells the user, once, that closing the window did not end Musubi.

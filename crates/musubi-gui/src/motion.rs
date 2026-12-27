@@ -550,6 +550,88 @@ pub fn lift<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     .into()
 }
 
+// Checks --------------------------------------------------------------------------------
+
+const CHECK: Duration = Duration::from_millis(340);
+
+/// Lets what it wraps jump into place when `on` turns true, not when it is new on screen.
+struct Check {
+    on: bool,
+}
+
+#[derive(Default)]
+struct CheckState {
+    on: Option<bool>,
+    since: Option<Instant>,
+    now: Option<Instant>,
+}
+
+impl CheckState {
+    /// Notes the state at `now`; true while the jump goes on.
+    fn turn(&mut self, on: bool, now: Instant) -> bool {
+        if self.on != Some(on) {
+            self.since = (self.on.is_some() && on).then_some(now);
+            self.on = Some(on);
+        }
+        self.now = Some(now);
+        self.share() < 1.0
+    }
+
+    fn share(&self) -> f32 {
+        match (self.since, self.now) {
+            (Some(since), Some(now)) if !reduced() => {
+                share(now.saturating_duration_since(since), Duration::ZERO, CHECK)
+            }
+            _ => 1.0,
+        }
+    }
+}
+
+impl Effect for Check {
+    type State = CheckState;
+
+    fn update<M>(
+        &self,
+        state: &mut CheckState,
+        event: &Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        shell: &mut Shell<'_, M>,
+    ) {
+        if let Some(now) = redraw_time(event)
+            && state.turn(self.on, now)
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &CheckState,
+        renderer: &mut Renderer,
+        layout: Layout<'_>,
+        _viewport: &Rectangle,
+        content: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let t = state.share();
+        if t >= 1.0 {
+            content(renderer);
+        } else {
+            let grown = around(layout.bounds(), 0.2 + 0.8 * spring(t), Vector::ZERO);
+            renderer.with_transformation(grown, |r| content(r));
+        }
+    }
+}
+
+/// Lets `content` jump into place once `on` turns true.
+pub fn check<'a, M: 'a>(on: bool, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    Moving {
+        effect: Check { on },
+        content: content.into(),
+    }
+    .into()
+}
+
 // Markers -------------------------------------------------------------------------------
 
 const GLIDE: Duration = Duration::from_millis(280);
@@ -955,18 +1037,25 @@ impl Effect for Glass {
         }
         // Pictures lie above surfaces within a layer, so the tint needs the next one.
         renderer.with_layer(*viewport, |renderer| {
-            renderer.fill_quad(
-                Quad {
-                    bounds,
-                    border: Border {
-                        color: theme::LINE,
-                        width: 1.0,
-                        radius: theme::PILL.into(),
+            // Two quads: a border replaces the fill below it, and the bare picture would shine
+            // through as a bright rim.
+            let mut pill = |color, width, fill| {
+                renderer.fill_quad(
+                    Quad {
+                        bounds,
+                        border: Border {
+                            color,
+                            width,
+                            radius: theme::PILL.into(),
+                        },
+                        ..Quad::default()
                     },
-                    ..Quad::default()
-                },
-                theme::alpha(theme::BG, value(&state.tint, self.tint)),
-            );
+                    fill,
+                );
+            };
+            let tint = theme::alpha(theme::BG, value(&state.tint, self.tint));
+            pill(Color::TRANSPARENT, 0.0, tint);
+            pill(theme::LINE, 1.0, Color::TRANSPARENT);
             content(renderer);
         });
     }
@@ -1162,6 +1251,19 @@ mod tests {
         assert_eq!(tween.value(start + second / 2), half);
         assert_eq!(tween.value(start + second * 2), 0.0);
         assert!(!tween.moving(start + second * 2));
+    }
+
+    #[test]
+    fn a_check_only_jumps_when_it_is_set() {
+        let start = Instant::now();
+        let mut state = CheckState::default();
+        assert!(
+            !state.turn(true, start),
+            "it was set before the page opened"
+        );
+        assert!(!state.turn(false, start), "taking it away is quiet");
+        assert!(state.turn(true, start));
+        assert!(!state.turn(true, start + CHECK));
     }
 
     #[test]

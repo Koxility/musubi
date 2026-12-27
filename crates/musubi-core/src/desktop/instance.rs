@@ -23,7 +23,7 @@ const ATTEMPTS: u32 = 40;
 /// Proof that this process is the one Musubi of the session. It lasts as long as the value.
 pub struct Instance {
     /// Keeps the name; missing without a session bus.
-    _bus: Option<zbus::Connection>,
+    bus: Option<zbus::Connection>,
     core: Arc<OnceLock<Core>>,
 }
 
@@ -57,7 +57,7 @@ impl Instance {
             Ok(bus) => bus,
             Err(error) => {
                 tracing::debug!(%error, "no session bus, so other copies go unnoticed");
-                return Some(Self { _bus: None, core });
+                return Some(Self { bus: None, core });
             }
         };
         let service = Service {
@@ -73,14 +73,14 @@ impl Instance {
             match reply {
                 Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
                     return Some(Self {
-                        _bus: Some(bus),
+                        bus: Some(bus),
                         core,
                     });
                 }
                 Ok(_) | Err(zbus::Error::NameTaken) => {}
                 Err(error) => {
                     tracing::warn!(%error, "could not look for another running copy");
-                    return Some(Self { _bus: None, core });
+                    return Some(Self { bus: None, core });
                 }
             }
             if !show {
@@ -100,6 +100,15 @@ impl Instance {
         }
         tracing::warn!("another copy runs but does not answer");
         None
+    }
+
+    /// Makes way for the next copy, which may ask right after.
+    pub async fn release(self) {
+        if let Some(bus) = &self.bus
+            && let Err(error) = bus.release_name(NAME).await
+        {
+            tracing::debug!(%error, "could not give up the name on the session bus");
+        }
     }
 
     /// Answers later starts from now on.

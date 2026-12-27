@@ -347,6 +347,11 @@ impl App {
         Subscription::batch([
             Subscription::run_with(CoreHandle(self.core.clone()), core_events),
             keyboard::listen().filter_map(on_key),
+            if self.page == Page::Search {
+                search::subscription()
+            } else {
+                Subscription::none()
+            },
             window::subscription(),
             iced::window::resize_events().map(|(_, size)| Message::Resized(size)),
             iced::window::events().filter_map(|(_, event)| match event {
@@ -504,6 +509,29 @@ impl App {
         self.menu = false;
     }
 
+    /// A page that is visited from another one opens at its first tab, with nothing searched
+    /// or filtered. Links that lead to a certain part of a page use [`Self::show_part`].
+    fn start_over(&mut self, page: Page) {
+        if page == self.page {
+            return;
+        }
+        match page {
+            Page::Library => self.library.start_over(),
+            Page::Search => {
+                self.search.clear();
+            }
+            Page::AniList => self.anilist.start_over(),
+            Page::Settings => self.settings.show(settings::Tab::default()),
+            Page::KuraDiscover | Page::KuraCalendar | Page::KuraRequests => self.kura.start_over(),
+            Page::Home | Page::Mapping | Page::Sync | Page::Profile => {}
+        }
+    }
+
+    /// Whether a restart would tear the user out of something.
+    pub fn is_busy(&self) -> bool {
+        self.video.is_active() || self.setup.is_some() || self.anilist.has_modal()
+    }
+
     /// Wechselt die Seite und lädt ihre Daten neu.
     fn navigate(&mut self, page: Page) -> Task<Message> {
         if page.needs_kura() && self.auth.kura.is_none() {
@@ -538,9 +566,9 @@ impl App {
             || self.finished.close_modal()
             || self.kura.close_modal()
             || (self.page == Page::KuraDiscover && self.kura.clear_search())
-            || (self.page == Page::Search && !self.shows_detail() && self.search.clear())
+            || (self.page == Page::Search && !self.shows_detail() && self.search.step_back())
         {
-        } else if matches!(self.page, Page::Home | Page::Library | Page::Search) {
+        } else {
             return self.close_detail();
         }
         Task::none()
@@ -595,6 +623,7 @@ impl App {
     /// change of the page.
     pub fn show_part(&mut self, page: Page) -> Task<Message> {
         if self.page == page && !self.shows_detail() {
+            self.menu = false;
             self.view_changed();
             Task::none()
         } else {
@@ -623,7 +652,10 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Navigate(page) => return self.navigate(page),
+            Message::Navigate(page) => {
+                self.start_over(page);
+                return self.navigate(page);
+            }
             Message::Refresh => {
                 self.menu = false;
                 let profile = if self.page == Page::Profile {
@@ -643,7 +675,7 @@ impl App {
                 {
                     self.toast = None;
                 }
-                return Task::batch([kura::tick(self), hero::tick(self)]);
+                return Task::batch([kura::tick(self), hero::tick(self), updates::tick(self)]);
             }
             Message::Escape if self.video.is_active() => {
                 return video::update(self, video::Msg::Stop);
@@ -903,7 +935,7 @@ pub mod tests {
         iced::widget::scrollable(text("")).into()
     }
 
-    async fn app(dir: &std::path::Path) -> App {
+    pub async fn app(dir: &std::path::Path) -> App {
         let core = Core::open(Paths::under(dir).unwrap(), CoreOptions::default())
             .await
             .unwrap();
@@ -1232,6 +1264,79 @@ pub mod tests {
         let _ = app.update(Message::Escape);
         assert!(app.search.found_ids().is_empty(), "Esc clears the search");
         assert_eq!(app.page, Page::Search);
+
+        // A genre stays in the search and is what Esc removes last.
+        let _ = app.update(search(search::Msg::Genre(Some("Drama".to_owned()))));
+        assert_eq!(app.page, Page::Search);
+        let _ = app.update(search(search::Msg::Typed("fr".to_owned())));
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.search.genre(), Some("Drama"));
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.search.genre(), None);
+
+        // Backspace only takes the genre when there is no letter left to take.
+        let _ = app.update(search(search::Msg::Genre(Some("Drama".to_owned()))));
+        let _ = app.update(search(search::Msg::Typed("f".to_owned())));
+        let _ = app.update(search(search::Msg::Typed(String::new())));
+        let _ = app.update(search(search::Msg::Backspace));
+        assert_eq!(app.search.genre(), Some("Drama"));
+        tokio::time::sleep(search::SAME_KEY).await;
+        let _ = app.update(search(search::Msg::Backspace));
+        assert_eq!(app.search.genre(), None);
+
+        let _ = app.update(search(search::Msg::Genre(Some("Drama".to_owned()))));
+        let _ = app.update(Message::Navigate(Page::Home));
+        let _ = app.update(Message::Navigate(Page::Search));
+        assert_eq!(app.search.genre(), None, "a new visit starts empty");
+    }
+
+    #[tokio::test]
+    async fn pages_open_at_their_first_tab_unless_a_link_names_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Home;
+        let _ = app.update(Message::Settings(settings::Msg::Tab(settings::Tab::Kura)));
+        assert_eq!(app.settings.tab(), settings::Tab::Kura, "a link to it");
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert_eq!(
+            app.settings.tab(),
+            settings::Tab::Kura,
+            "no other page between"
+        );
+        let _ = app.update(Message::Navigate(Page::AniList));
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert_eq!(app.settings.tab(), settings::Tab::Overview);
+
+        app.auth.anilist_logged_in = true;
+        let _ = app.update(Message::Profile(profile::Msg::OpenStatus(
+            musubi_core::domain::ListStatus::Paused,
+        )));
+        assert_eq!(app.anilist.tab(), anilist::Tab::Anime);
+        let _ = app.update(Message::Navigate(Page::Sync));
+        let _ = app.update(Message::Navigate(Page::AniList));
+        assert_eq!(app.anilist.tab(), anilist::Tab::Overview);
+
+        let library = |id: &str, name: &str| musubi_core::domain::Library {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            collection_type: None,
+        };
+        let libraries = vec![library("a", "Anime"), library("m", "Movies")];
+        let _ = app.update(Message::Library(library::Msg::Libraries(Ok(libraries))));
+        assert_eq!(app.library.open_library(), "Anime");
+        let _ = app.update(Message::Navigate(Page::Library));
+        let _ = app.update(Message::Library(library::Msg::Tab("Movies".to_owned())));
+        let _ = app.update(Message::Scrolled(ui::Scrolled {
+            id: ui::PAGE_SCROLL,
+            offset: AbsoluteOffset { x: 0.0, y: 700.0 },
+        }));
+        let _ = library::open_detail(&mut app, show());
+        let _ = app.close_detail();
+        assert_eq!(app.library.open_library(), "Movies", "back from a title");
+        assert_eq!(app.scroll_of(ui::PAGE_SCROLL), 700.0);
+        let _ = app.update(Message::Navigate(Page::Home));
+        let _ = app.update(Message::Navigate(Page::Library));
+        assert_eq!(app.library.open_library(), "Anime");
     }
 
     #[tokio::test]
