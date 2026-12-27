@@ -4,6 +4,16 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-27
+
+### Changed
+
+- The rows on Home keep their size while you scroll.
+
+### Removed
+
+- The small Musubi mark on the covers.
+
 ## [0.10.4] - 2026-12-27
 
 ### Added

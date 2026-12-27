@@ -400,7 +400,7 @@ impl App {
     /// Whether anything on screen is in motion. Frames are only requested meanwhile, so an
     /// idle window costs nothing.
     fn animating(&self) -> bool {
-        if home::moving(self) {
+        if home::gliding(&self.home) {
             return true;
         }
         !motion::reduced()
@@ -524,7 +524,6 @@ impl App {
         self.home.hero.stop();
         self.nav_generation += 1;
         self.view_changed();
-        home::settle(self);
         self.library.detail = None;
         self.anilist.close_modal();
         self.mapping.close_modal();
