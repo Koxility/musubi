@@ -411,7 +411,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
 
 fn item_for<'a>(app: &'a App, id: &str) -> Option<&'a LibraryItem> {
     app.library
-        .rows
+        .everything
         .iter()
         .find(|r| r.item.id == id)
         .map(|r| &r.item)
@@ -555,8 +555,9 @@ const UNMATCHED_MIN: f32 = 400.0;
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.mapping;
     let hint = "Titles are matched on their own. Unsure matches wait for you before they sync.";
-    let mut body = column![ui::page_bar(
-        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
+    let mut body = column![ui::page_header(
+        "Mapping",
+        Some(hint.to_owned()),
         vec![ui::tool(
             Icon::Sync,
             "Match again",
@@ -584,7 +585,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let unmatched: Vec<&LibraryItem> = app
         .library
-        .rows
+        .everything
         .iter()
         .filter(|r| r.mappings.is_empty())
         .map(|r| &r.item)

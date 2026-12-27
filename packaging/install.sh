@@ -100,10 +100,12 @@ if [ -f "$here/musubi" ]; then
     binary="$here/musubi"
     docs="$here"
     fonts="$here"
+    symbols="$here"
 elif [ -f "$here/../target/release/musubi" ]; then
     binary="$here/../target/release/musubi"
     docs="$here/.."
     fonts="$here/../crates/musubi-gui/fonts"
+    symbols="$here/../crates/musubi-gui/icons"
 else
     echo "No musubi binary found next to install.sh or in target/release/." >&2
     echo "In a source checkout, run 'cargo build --release --locked -p musubi' first." >&2
@@ -114,8 +116,8 @@ check_writable
 install -Dm755 "$binary" "$bin/musubi"
 install -Dm644 "$here/musubi.svg" "$icons/scalable/apps/musubi.svg"
 install -Dm644 "$docs/LICENSE" "$licenses/LICENSE"
-# The binary embeds these fonts; their licence asks to ship its text along.
-for licence in "$fonts"/*-OFL.txt; do
+# The binary embeds these fonts and icons; their licences ask to ship their text along.
+for licence in "$fonts"/*-OFL.txt "$symbols/Lucide-LICENSE.txt"; do
     install -Dm644 "$licence" "$licenses/$(basename "$licence")"
 done
 

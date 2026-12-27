@@ -124,7 +124,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 ## Getting started
 
-Start Musubi from your application launcher or with `musubi`. A short setup walks you through four steps. You can skip any of them and run the wizard again under *Settings → Run setup again*.
+Start Musubi from your application launcher or with `musubi`. A short setup walks you through four steps. You can skip any of them and run the wizard again under *Settings → About*.
 
 1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. Or click *Use Quick Connect* and approve the code in a Jellyfin app you are already logged in to. An API key works too.
 2. **AniList.** Click *Log in with AniList*. Your browser opens AniList; approve Musubi there and you are logged in. AniList issues a token that is personal to your account, and there is nothing to copy or paste.
@@ -159,14 +159,14 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Discover** | Search the sites of your Kura server, see the latest episodes, and request a title |
 | **Calendar** | When new episodes come out this week, from Kura |
 | **Requests** | Your requests to Kura and its download queue |
-| **Downloads** | What is on this computer, the download queue, and the folder and space downloads use |
+| **Search** | Find titles in your library and on Kura, or start from a genre |
 | **Mapping** | Check and change which AniList entry each season belongs to |
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
-| **Settings** | Accounts, sync and playback options, and updates |
+| **Settings** | Accounts, playback, the banner, downloads and updates; every change is saved at once |
 
-The bar at the top has four areas: *Home*, *Library*, *AniList* and, with a server connected, *Kura*. The pages of an area are tabs at the top of the page; in the library these are your libraries, *Favorites* and *Downloads*. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
+The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server connected, *Kura*. The pages of an area are tabs at the top of the page; in the library these are your libraries. *Downloaded* there shows only what is on this computer, and *Filters* narrows the list, for example to your favorites. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
 
-The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Appearance* you choose the library for the banner, turn off trailers in it, or turn off the animations with *Reduce motion*.
+The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Home* you choose the library for the banner, and turn off trailers in it. *Reduce motion* under *General* turns off the animations.
 
 Library (under *Filters*) and AniList have a view switch: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel or the arrows in the row header.
 
@@ -190,15 +190,15 @@ The check is a single request to `api.github.com`. It carries Musubi's version a
 
 ### Downloads
 
-The download button on a title page fetches the movie or the season on screen; each episode row has its own. Files go to `~/Videos/Musubi` (your videos folder, if it has another name), one folder per title and season. *Storage* on the Downloads page picks another folder with your desktop's folder dialog, which needs `xdg-desktop-portal`; without it, set `folder` under `[downloads]` in `config.toml`. Downloads you already have stay where they are.
+The download button on a title page fetches the movie or the season on screen; each episode row has its own. Files go to `~/Videos/Musubi` (your videos folder, if it has another name), one folder per title and season. *Settings → Downloads* picks another folder with your desktop's folder dialog, which needs `xdg-desktop-portal`; without it, set `folder` under `[downloads]` in `config.toml`. Downloads you already have stay where they are.
 
-A downloaded episode or movie plays from disk, from its title page or with the play button on the Downloads page, with or without the server. Where you stopped and what you finished reach Jellyfin once the server answers again, and AniList is counted as always.
+A downloaded episode or movie plays from disk, from its title page or with the play button under *Settings → Downloads*, with or without the server. Where you stopped and what you finished reach Jellyfin once the server answers again, and AniList is counted as always.
 
 Your Jellyfin user needs the permission *Allow media downloading*, which an administrator sets under *Users*. Without it, Musubi says so instead of downloading.
 
 ### Skipping intros and credits
 
-While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Player*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
+While an intro, a recap or the credits play, a button at the bottom right skips them. When the episode ends with the credits, it leads to the next episode instead and counts the current one as watched. Under *Settings → Playback*, each of the three can be off, a button, or skipped automatically. An automatic skip happens once per episode, so you can go back into an intro.
 
 The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
 
@@ -212,13 +212,14 @@ Point at the seek bar or drag it to see the scene at that place. The pictures co
 
 Closing the window leaves Musubi in the tray, where it goes on with downloads and tells you about new episodes. Click the icon for the window, or right-click it to quit. Starting Musubi a second time brings back the window as well. Without a tray, closing the window ends Musubi. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) for tray icons.
 
-Under *Settings → Background* you can switch this off, or let Musubi start with your computer.
+Under *Settings → General* you can switch this off, or let Musubi start with your computer.
 
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| `Ctrl+1` … `Ctrl+9` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Downloads, Discover (with Kura) |
+| `Ctrl+1` … `Ctrl+9` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Search, Discover (with Kura) |
+| `Ctrl+F` | Search |
 | `Ctrl+R` | Refresh |
 | `Esc` | Close a dialog, the detail page or the player |
 | `Space` / `Ctrl+P` | Play / pause |

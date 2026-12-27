@@ -16,8 +16,8 @@ use tokio::sync::broadcast;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, finished, hero, home, kura, library, mapping, motion, profile, settings,
-    setup, sync, theme, topbar, updates, video, whats_new, window,
+    anilist, downloads, finished, hero, home, kura, library, mapping, motion, profile, search,
+    settings, setup, sync, theme, topbar, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -31,12 +31,12 @@ const SEEK_STEP: f64 = 10.0;
 pub enum Page {
     Home,
     Library,
+    Search,
     AniList,
     Mapping,
     Sync,
     Settings,
     Profile,
-    Downloads,
     KuraDiscover,
     KuraCalendar,
     KuraRequests,
@@ -62,13 +62,14 @@ pub const NAVIGATION: [(Page, &str); 11] = [
     (Page::Sync, "Sync"),
     (Page::Settings, "Settings"),
     (Page::Profile, "Profile"),
-    (Page::Downloads, "Downloads"),
+    (Page::Search, "Search"),
     (Page::KuraDiscover, "Discover"),
     (Page::KuraCalendar, "Calendar"),
     (Page::KuraRequests, "Requests"),
 ];
 
-const SHORTCUTS: [(&str, &str); 12] = [
+const SHORTCUTS: [(&str, &str); 13] = [
+    ("Ctrl+F", "Search"),
     ("Ctrl+1 to 9", "Switch page"),
     ("Ctrl+R", "Refresh"),
     (
@@ -108,6 +109,7 @@ pub enum Message {
     Notify(Result<(), String>),
     Home(home::Msg),
     Library(library::Msg),
+    Search(search::Msg),
     AniList(anilist::Msg),
     Mapping(mapping::Msg),
     Sync(sync::Msg),
@@ -134,6 +136,7 @@ pub struct App {
     pub images: ImageCache,
     pub home: home::State,
     pub library: library::State,
+    pub search: search::State,
     pub anilist: anilist::State,
     pub mapping: mapping::State,
     pub sync: sync::State,
@@ -235,6 +238,7 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
         }
         Key::Character(c) if modifiers.control() => match c {
             "r" => Some(Message::Refresh),
+            "f" => Some(search::open()),
             "p" => player(PlayerCommand::TogglePause),
             "." => player(PlayerCommand::Next),
             "," => player(PlayerCommand::Previous),
@@ -285,6 +289,7 @@ impl App {
             images: ImageCache::default(),
             home: home::State::default(),
             library: library::State::default(),
+            search: search::State::default(),
             anilist: anilist::State::default(),
             mapping: mapping::State::default(),
             sync: sync::State::default(),
@@ -387,8 +392,8 @@ impl App {
         Task::batch([
             home::load(self),
             hero::load(self),
-            library::load(self),
             library::load_libraries(self),
+            library::load_everything(self),
             anilist::load(self, MediaKind::Anime),
             mapping::load(self),
             sync::load(self),
@@ -440,7 +445,9 @@ impl App {
                 return Task::batch([home::load(self), library::reload_view(self)]);
             }
             CoreEvent::ListChanged(kind) => anilist::list_changed(self, kind),
-            CoreEvent::DownloadsChanged => return downloads::load(self),
+            CoreEvent::DownloadsChanged => {
+                return Task::batch([downloads::load(self), library::load_downloaded(self)]);
+            }
             CoreEvent::DownloadProgress {
                 item_id,
                 received,
@@ -509,7 +516,7 @@ impl App {
             Page::Mapping => mapping::load(self),
             Page::Sync => sync::load(self),
             Page::Profile => profile::load(self),
-            Page::Downloads => downloads::load(self),
+            Page::Search => search::load(self),
             Page::KuraDiscover => Task::batch([
                 kura::load(self, false),
                 iced::widget::operation::focus(ui::KURA_SEARCH),
@@ -531,8 +538,9 @@ impl App {
             || self.finished.close_modal()
             || self.kura.close_modal()
             || (self.page == Page::KuraDiscover && self.kura.clear_search())
+            || (self.page == Page::Search && !self.shows_detail() && self.search.clear())
         {
-        } else if matches!(self.page, Page::Home | Page::Library | Page::Downloads) {
+        } else if matches!(self.page, Page::Home | Page::Library | Page::Search) {
             return self.close_detail();
         }
         Task::none()
@@ -645,6 +653,7 @@ impl App {
             Message::Notify(result) => self.report(result),
             Message::Home(msg) => return home::update(self, msg),
             Message::Library(msg) => return library::update(self, msg),
+            Message::Search(msg) => return search::update(self, msg),
             Message::AniList(msg) => return anilist::update(self, msg),
             Message::Mapping(msg) => return mapping::update(self, msg),
             Message::Sync(msg) => return sync::update(self, msg),
@@ -737,8 +746,14 @@ impl App {
             return library::detail_view(self);
         }
         let content = self.page_content();
-        let tabs = topbar::tabs(self)
-            .map(|tabs| container(tabs).padding([0.0, ui::PAGE_PADDING]).width(Fill));
+        let own = (self.page == Page::AniList)
+            .then(|| anilist::tabs(self))
+            .flatten();
+        let tabs = topbar::tabs(self).map(|tabs| {
+            container(row![tabs, ui::spacer()].push(own))
+                .padding([0.0, ui::PAGE_PADDING])
+                .width(Fill)
+        });
         let bar = Space::new().height(topbar::HEIGHT);
         let page: Element<'_, Message> = if self.runs_under_bar() {
             stack![content, column![bar].push(tabs)].into()
@@ -767,7 +782,7 @@ impl App {
             Page::Sync => sync::view(self),
             Page::Settings => settings::view(self),
             Page::Profile => profile::view(self),
-            Page::Downloads => downloads::view(self),
+            Page::Search => search::view(self),
             Page::KuraDiscover | Page::KuraCalendar | Page::KuraRequests => kura::view(self),
         }
     }
@@ -815,8 +830,7 @@ impl App {
                 .height(Fill)
                 .into();
         }
-        let shell = stack![self.page_view(), topbar::view(self)]
-            .push((self.page == Page::Settings).then(settings::save_button));
+        let shell = stack![self.page_view(), topbar::view(self)];
         let help = self.help.then(|| {
             ui::modal(
                 "Keyboard shortcuts",
@@ -1124,22 +1138,63 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn the_downloads_tab_leads_back_to_a_library() {
+    async fn downloads_are_a_part_of_the_settings_and_marks_know_the_page_before() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app(dir.path()).await;
         let _ = app.update(Message::Navigate(Page::Library));
-        let _ = app.update(Message::Navigate(Page::Downloads));
+        let _ = app.update(Message::Navigate(Page::Sync));
         assert_eq!(
             app.previous,
             Page::Library,
             "the mark glides over from there"
         );
-        assert!(
-            topbar::tabs(&app).is_none(),
-            "the library brings its own tabs"
-        );
-        let _ = app.update(Message::Navigate(Page::Sync));
         assert!(topbar::tabs(&app).is_some());
+        let _ = app.update(Message::Navigate(Page::Library));
+        assert!(topbar::tabs(&app).is_none(), "it brings its own tabs");
+
+        let _ = downloads::show(&mut app);
+        assert_eq!(app.settings.tab(), settings::Tab::Downloads);
+    }
+
+    #[tokio::test]
+    async fn a_setting_counts_as_soon_as_it_is_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        let edit = |edit| Message::Settings(settings::Msg::Edit(edit));
+        let _ = app.update(edit(settings::Edit::BannerTrailers(false)));
+        assert!(!app.config.ui.banner_trailers);
+        assert!(
+            !app.core.config().ui.banner_trailers,
+            "written, not only shown"
+        );
+
+        // What was typed into a login changes nothing by itself.
+        let _ = app.update(edit(settings::Edit::KuraUrl("http://typed".to_owned())));
+        assert!(app.core.config().kura.url.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_the_answer_to_the_last_keystroke_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.page = Page::Search;
+        let search = Message::Search;
+        let row = |id: &str| musubi_core::LibraryRow {
+            item: show_with_id(id),
+            mappings: vec![],
+            entry: None,
+            unsure: false,
+        };
+        let _ = app.update(search(search::Msg::Typed("fr".to_owned())));
+        let _ = app.update(search(search::Msg::Typed("fri".to_owned())));
+        let _ = app.update(search(search::Msg::Found(1, Ok(vec![row("old")]))));
+        assert!(app.search.found_ids().is_empty());
+        let _ = app.update(search(search::Msg::Found(2, Ok(vec![row("new")]))));
+        assert_eq!(app.search.found_ids(), ["new"]);
+
+        let _ = app.update(Message::Escape);
+        assert!(app.search.found_ids().is_empty(), "Esc clears the search");
+        assert_eq!(app.page, Page::Search);
     }
 
     #[tokio::test]
@@ -1180,7 +1235,7 @@ pub mod tests {
         let seven = press(Key::Character("7".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(seven, Some(Message::Navigate(Page::Profile))));
         let eight = press(Key::Character("8".into()), keyboard::Modifiers::CTRL);
-        assert!(matches!(eight, Some(Message::Navigate(Page::Downloads))));
+        assert!(matches!(eight, Some(Message::Navigate(Page::Search))));
         let nine = press(Key::Character("9".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(nine, Some(Message::Navigate(Page::KuraDiscover))));
         assert!(press(Key::Character("2".into()), keyboard::Modifiers::empty()).is_none());

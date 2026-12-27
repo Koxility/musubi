@@ -211,6 +211,24 @@ fn series_json((id, name, year, episodes, status): (&str, &str, i32, u32, &str))
     })
 }
 
+fn films() -> Vec<Value> {
+    [
+        ("s-spirited", "Spirited Away", 2001),
+        ("s-name", "Your Name", 2016),
+        ("s-paprika", "Paprika", 2006),
+    ]
+    .map(|(id, name, year)| {
+        json!({
+            "Id": id, "Name": name, "Type": "Movie", "ProductionYear": year,
+            "Overview": format!("Demo overview of {name}."), "Genres": ["Fantasy", "Drama"],
+            "CommunityRating": 8.6, "RunTimeTicks": 72_000_000_000u64,
+            "ImageTags": {"Primary": "demo"}, "BackdropImageTags": ["demo"],
+            "UserData": {"Played": id == "s-name", "IsFavorite": is_favorite(id)},
+        })
+    })
+    .to_vec()
+}
+
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -224,7 +242,12 @@ fn episode_json(series: &str, title: &str, number: u32, position_ticks: u64) -> 
         "Overview": format!("Demo overview of {title}, episode {number}."),
         "ImageTags": {"Primary": "demo"},
         "RunTimeTicks": 14_400_000_000u64,
-        "UserData": {"Played": false, "PlaybackPositionTicks": position_ticks}
+        "UserData": {
+            "Played": false, "PlaybackPositionTicks": position_ticks,
+            // The later the episode, the longer ago.
+            "LastPlayedDate": (position_ticks > 0)
+                .then(|| format!("2026-12-{:02}T20:00:00.0000000Z", 26 - number)),
+        }
     })
 }
 
@@ -381,9 +404,10 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         .await;
     Mock::given(method("GET"))
         .and(path("/UserViews"))
-        .respond_with(ok(
-            json!({"Items": [{"Id": "lib", "Name": "Anime", "CollectionType": "tvshows"}]}),
-        ))
+        .respond_with(ok(json!({"Items": [
+            {"Id": "lib", "Name": "Anime", "CollectionType": "tvshows"},
+            {"Id": "films", "Name": "Movies", "CollectionType": "movies"},
+        ]})))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -429,9 +453,30 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                     .find(|(key, _)| key == name)
                     .map(|(_, value)| value.into_owned())
             };
+            // What the shelves need to know when each series was watched last.
+            if query("filters").as_deref() == Some("IsPlayed") {
+                let played = |series: &str, at: &str| {
+                    json!({"Id": format!("{series}-e1"), "Type": "Episode", "SeriesId": series,
+                           "UserData": {"Played": true, "LastPlayedDate": at}})
+                };
+                return ok(json!({"Items": [
+                    played("s-bocchi", "2026-12-26T21:40:00.0000000Z"),
+                    played("s-apoth", "2026-12-20T19:00:00.0000000Z"),
+                ]}));
+            }
             let genre = query("genres");
-            let mut shows: Vec<Value> = shows()
+            let term = query("searchTerm").map(|term| term.to_lowercase());
+            let all = match query("parentId").as_deref() {
+                Some("films") => films(),
+                Some(_) => shows(),
+                None => [shows(), films()].concat(),
+            };
+            let mut shows: Vec<Value> = all
                 .into_iter()
+                .filter(|item| {
+                    let name = item["Name"].as_str().unwrap_or_default().to_lowercase();
+                    term.as_ref().is_none_or(|term| name.contains(term))
+                })
                 .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
                 .filter(|item| {
                     genre.as_ref().is_none_or(|genre| {

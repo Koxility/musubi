@@ -367,7 +367,7 @@ fn open_editor(app: &mut App, entry: ListEntry) {
 pub fn open_editor_for(app: &mut App, item: &LibraryItem, season: Option<u32>) {
     let entry = app
         .library
-        .rows
+        .everything
         .iter()
         .find(|r| r.item.id == item.id)
         .and_then(|r| {
@@ -1153,17 +1153,29 @@ fn list_view(app: &App) -> Element<'_, Msg> {
     .into()
 }
 
-fn header(state: &State) -> Element<'_, Msg> {
+/// The lists to switch between. The app shows them next to the tabs of the area.
+pub fn tabs(app: &App) -> Option<Element<'_, Message>> {
+    let state = &app.anilist;
     let tab = |label: &str, value: Tab| (label.to_owned(), state.tab == value, Msg::Tab(value));
-    ui::page_bar(
-        ui::tabs(
-            [
-                tab("Overview", Tab::Overview),
-                tab("Anime list", Tab::Anime),
-                tab("Manga list", Tab::Manga),
-            ],
-            theme::TRACK,
-        ),
+    let tabs = ui::tabs([
+        tab("Overview", Tab::Overview),
+        tab("Anime", Tab::Anime),
+        tab("Manga", Tab::Manga),
+    ]);
+    app.auth
+        .anilist_logged_in
+        .then(|| tabs.map(Message::AniList))
+}
+
+fn header(state: &State) -> Element<'_, Msg> {
+    let title = match state.tab {
+        Tab::Overview => "Overview",
+        Tab::Anime => "Anime list",
+        Tab::Manga => "Manga list",
+    };
+    ui::page_header(
+        title,
+        None,
         vec![
             // The overview is always cards, so it only offers the sizes.
             ui::view_controls(state.view, state.tab != Tab::Overview, Msg::View),

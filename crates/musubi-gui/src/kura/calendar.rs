@@ -88,10 +88,7 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         (name.to_owned(), index == state.day, Msg::Day(index))
     });
     let hint = "AniWorld, times are approximate and in German time";
-    let header = ui::page_bar(
-        ui::tabs(tabs, theme::KURA),
-        vec![container(ui::muted(hint)).into()],
-    );
+    let header = ui::page_bar(ui::tabs(tabs), vec![container(ui::muted(hint)).into()]);
 
     let Some(day) = days.get(state.day) else {
         return page(header, note(None, ""));

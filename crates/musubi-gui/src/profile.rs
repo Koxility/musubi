@@ -458,16 +458,10 @@ fn body<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
     let kind = app.profile.kind;
     let stats = profile.stats(kind);
     let tab = |label: &str, value: MediaKind| (label.to_owned(), kind == value, Msg::Kind(value));
-    let tabs = column![
-        ui::tabs(
-            [
-                tab("Anime stats", MediaKind::Anime),
-                tab("Manga stats", MediaKind::Manga)
-            ],
-            theme::TRACK,
-        ),
-        ui::divider()
-    ];
+    let tabs = ui::tabs([
+        tab("Anime stats", MediaKind::Anime),
+        tab("Manga stats", MediaKind::Manga),
+    ]);
     let charts = responsive(move |size| {
         // Breit stehen je zwei Diagramme nebeneinander, schmal alle untereinander.
         if size.width >= 820.0 {

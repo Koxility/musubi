@@ -610,6 +610,7 @@ fn steps<'a>(current: Step, auth: &AuthStatus) -> Element<'a, Msg> {
             on: Step::ALL.iter().position(|step| *step == current),
             from: None,
             fill: theme::alpha(theme::TEXT, 0.13),
+            line: Color::TRANSPARENT,
             radius: theme::PILL,
         },
     );

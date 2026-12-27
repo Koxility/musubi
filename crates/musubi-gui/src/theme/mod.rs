@@ -1,9 +1,9 @@
 //! The design system: colours, measures, fonts and widget styles.
 //!
-//! Musubi shares its look with Kura: near-black neutral surfaces, Geist, one radius, and no
-//! brand colour. Two cord colours carry meaning on top of that. Red stands for watching
-//! (Jellyfin), teal for tracking (AniList); they mark, they do not decorate. Blue is kept
-//! for updates.
+//! The look follows Pelagica, a web client for Jellyfin: near-black neutral surfaces, white
+//! hairlines, Noto Sans, and no brand colour. Three colours carry meaning on top of that. Red
+//! stands for watching (Jellyfin), teal for tracking (AniList), violet for Kura; they mark,
+//! they do not decorate. Blue is kept for updates.
 
 mod fonts;
 mod styles;

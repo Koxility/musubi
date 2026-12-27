@@ -65,7 +65,12 @@ pub struct Detail {
 }
 
 pub struct State {
+    /// The titles on the page, as the library and the filters narrow them.
     pub rows: Vec<LibraryRow>,
+    /// Every title of every library, for the pages that need them all.
+    pub everything: Vec<LibraryRow>,
+    /// The titles with a finished download, while only those show.
+    downloaded: Option<Vec<LibraryRow>>,
     filters: LibraryFilters,
     libraries: Vec<Library>,
     search: String,
@@ -80,7 +85,7 @@ pub struct State {
     /// The line with the search and the filters is open.
     filters_open: bool,
     unplayed: bool,
-    /// The Favorites tab is open: Jellyfin favorites from every library.
+    /// Only Jellyfin favorites show.
     favorites: bool,
     generation: u64,
     applied: u64,
@@ -93,6 +98,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             rows: vec![],
+            everything: vec![],
+            downloaded: None,
             filters: LibraryFilters::default(),
             libraries: vec![],
             search: String::new(),
@@ -126,20 +133,28 @@ pub enum Filter {
     /// Turns the order around.
     Reverse,
     Unplayed(bool),
-    /// Opens the Favorites tab; picking a library closes it again.
-    Favorites,
+    Favorites(bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     WantImage(ImageKey),
     Loaded(u64, Result<Vec<LibraryRow>, String>),
+    /// The last known titles, for the time until the server answers.
+    Cached(Result<Vec<LibraryRow>, String>),
     Libraries(Result<Vec<Library>, String>),
     SearchChanged(String),
     Search,
     Filter(Filter),
-    /// Shows a library or the favorites, from whatever page the tab was pressed on.
-    Tab(Filter),
+    /// Shows this library.
+    Tab(String),
+    /// Shows a genre from every library, from another page.
+    ShowGenre(String),
+    /// Every title of every library.
+    Everything(Result<Vec<LibraryRow>, String>),
+    /// Shows only what is on this computer, or everything again.
+    ToggleDownloaded,
+    Downloaded(Result<Vec<LibraryRow>, String>),
     ToggleFilters,
     View(ViewConfig),
     Open(LibraryItem),
@@ -180,12 +195,9 @@ impl State {
         match filter {
             Filter::Library(v) => {
                 self.library = v;
-                self.favorites = false;
+                self.downloaded = None;
             }
-            Filter::Favorites => {
-                self.library = ALL_LIBRARIES.to_owned();
-                self.favorites = true;
-            }
+            Filter::Favorites(v) => self.favorites = v,
             Filter::Genre(v) => self.genre = v,
             Filter::Year(v) => self.year = v,
             Filter::Status(v) => self.status = v,
@@ -199,11 +211,10 @@ impl State {
         }
     }
 
-    /// Whether a search or filter hides titles, beyond the library or Favorites tab.
+    /// Whether a search or filter hides titles of the library.
     fn narrowed(&self) -> bool {
         let query = LibraryQuery {
             library_id: None,
-            favorites_only: false,
             sort: LibrarySort::default(),
             reversed: false,
             ..self.query()
@@ -220,6 +231,7 @@ impl State {
             self.status != ALL_STATUSES,
             self.kind != ALL_TYPES,
             self.unplayed,
+            self.favorites,
         ]
         .into_iter()
         .filter(|on| *on)
@@ -231,9 +243,9 @@ impl State {
         (self.sort == SORTS[0]) != self.reversed
     }
 
-    /// Whether the list has every title of every library.
-    fn shows_everything(&self) -> bool {
-        !self.narrowed() && !self.favorites && self.library == ALL_LIBRARIES
+    /// The genres of all libraries, by name.
+    pub fn all_genres(&self) -> Vec<String> {
+        LibraryFilters::of(self.everything.iter().map(|r| &r.item)).genres
     }
 
     fn query(&self) -> LibraryQuery {
@@ -282,10 +294,33 @@ pub fn load(app: &mut App) -> Task<Message> {
     })
 }
 
+/// Loads every title of every library, for Mapping, the search and the offline copy.
+pub fn load_everything(app: &App) -> Task<Message> {
+    if app.auth.jellyfin_user.is_none() {
+        return Task::none();
+    }
+    let core = app.core.clone();
+    ui::perform(
+        async move { core.library(&LibraryQuery::default()).await },
+        |r| Message::Library(Msg::Everything(r)),
+    )
+}
+
+/// Reads the downloaded titles again while the page shows them.
+pub fn load_downloaded(app: &App) -> Task<Message> {
+    if app.library.downloaded.is_none() {
+        return Task::none();
+    }
+    let core = app.core.clone();
+    ui::perform(async move { core.downloaded_titles().await }, |r| {
+        Message::Library(Msg::Downloaded(r))
+    })
+}
+
 pub fn load_cached(app: &App) -> Task<Message> {
     let core = app.core.clone();
     ui::perform(async move { core.cached_library().await }, |r| {
-        Message::Library(Msg::Loaded(0, r))
+        Message::Library(Msg::Cached(r))
     })
 }
 
@@ -356,29 +391,78 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Loaded(generation, Ok(rows)) => {
             // The choices come from the titles themselves. A narrowed list lacks some, so it
             // keeps those of the whole library.
-            if app.library.shows_everything() {
+            if !app.library.narrowed() {
                 app.library.filters = LibraryFilters::of(rows.iter().map(|r| &r.item));
             }
             app.library.applied = generation;
             app.library.rows = rows;
         }
         Msg::Loaded(_, Err(error)) => app.toast(error, false),
-        Msg::Libraries(Ok(libraries)) => app.library.libraries = libraries,
-        Msg::Libraries(Err(error)) => app.toast(error, false),
+        Msg::Cached(Ok(rows)) => {
+            if app.library.applied == 0 {
+                app.library.rows.clone_from(&rows);
+            }
+            if app.library.everything.is_empty() {
+                app.library.everything = rows;
+            }
+        }
+        Msg::Cached(Err(error)) => tracing::warn!(%error, "could not read the cached library"),
+        Msg::Libraries(Ok(libraries)) => {
+            let state = &mut app.library;
+            let known = libraries.iter().any(|l| l.name == state.library);
+            // At the start the library opens that was open last, else the first one.
+            if !known && state.genre == ALL_GENRES {
+                let last = app.config.ui.library_id.as_deref();
+                let open = libraries
+                    .iter()
+                    .find(|l| Some(l.id.as_str()) == last)
+                    .or(libraries.first());
+                state.library = open.map_or(ALL_LIBRARIES.to_owned(), |l| l.name.clone());
+            }
+            state.libraries = libraries;
+            return load(app);
+        }
+        Msg::Libraries(Err(error)) => {
+            app.toast(error, false);
+            return load(app);
+        }
         Msg::SearchChanged(value) => app.library.search = value,
         Msg::Search => return load(app),
         Msg::Filter(filter) => {
             app.library.apply(filter);
             return load(app);
         }
-        Msg::Tab(filter) => {
-            app.library.apply(filter);
-            if app.page != Page::Library {
-                return Task::done(Message::Navigate(Page::Library));
-            }
+        Msg::Tab(name) => {
+            let id = app.library.libraries.iter().find(|l| l.name == name);
+            let id = id.map(|l| l.id.clone());
+            app.library.apply(Filter::Library(name));
+            app.remember(|config| config.ui.library_id = id);
             app.view_changed();
             return load(app);
         }
+        Msg::ShowGenre(genre) => {
+            app.library.apply(Filter::Library(ALL_LIBRARIES.to_owned()));
+            app.library.apply(Filter::Genre(genre));
+            app.library.filters_open = true;
+            return Task::done(Message::Navigate(Page::Library));
+        }
+        Msg::Everything(Ok(rows)) => app.library.everything = rows,
+        // The page itself reports trouble with the server.
+        Msg::Everything(Err(error)) => tracing::warn!(%error, "could not load all titles"),
+        Msg::ToggleDownloaded => {
+            app.view_changed();
+            if app.library.downloaded.take().is_none() {
+                app.library.downloaded = Some(vec![]);
+                return load_downloaded(app);
+            }
+        }
+        // The switch may be off again by now.
+        Msg::Downloaded(Ok(rows)) => {
+            if let Some(shown) = &mut app.library.downloaded {
+                *shown = rows;
+            }
+        }
+        Msg::Downloaded(Err(error)) => app.toast(error, false),
         Msg::ToggleFilters => app.library.filters_open = !app.library.filters_open,
         Msg::View(view) => {
             app.library.view = view;
@@ -478,7 +562,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Queued(Ok(1)) => app.toast("Downloading 1 file", true),
         Msg::Queued(Ok(n)) => app.toast(format!("Downloading {n} files"), true),
         Msg::Queued(Err(error)) => app.toast(error, false),
-        Msg::ShowDownloads => return downloads::show(),
+        Msg::ShowDownloads => return downloads::show(app),
         Msg::EditEntry(item) => {
             let season = selected_season(app, &item.id);
             anilist::open_editor_for(app, &item, season);
@@ -537,7 +621,9 @@ fn set_favorite_shown(app: &mut App, id: &str, favorite: bool) {
         detail.item.favorite = favorite;
     }
     hero::set_favorite_shown(app, id, favorite);
-    for row in app.library.rows.iter_mut().filter(|r| r.item.id == id) {
+    let state = &mut app.library;
+    let all = state.rows.iter_mut().chain(&mut state.everything);
+    for row in all.filter(|r| r.item.id == id) {
         row.item.favorite = favorite;
     }
 }
@@ -546,7 +632,8 @@ fn set_favorite_shown(app: &mut App, id: &str, favorite: bool) {
 pub fn sync_mappings(app: &mut App) {
     let core = &app.core;
     let mappings = &app.mapping.mappings;
-    for row in &mut app.library.rows {
+    let state = &mut app.library;
+    for row in state.rows.iter_mut().chain(&mut state.everything) {
         row.mappings = mappings
             .iter()
             .filter(|m| m.jellyfin_id == row.item.id)
@@ -611,130 +698,94 @@ fn fixed(values: &[&str]) -> Vec<String> {
     values.iter().map(|v| (*v).to_owned()).collect()
 }
 
-/// Head of the library: title, search, libraries as tabs, filters and the view switch.
-/// Tabs for the libraries, the favorites and the downloads. The Downloads page shows them too.
-pub fn tabs(app: &App) -> Element<'_, Message> {
-    let state = &app.library;
-    let here = app.page == Page::Library;
-    let show = |filter| Message::Library(Msg::Tab(filter));
-    let on = |name: &str| here && !state.favorites && state.library == name;
-    let all = || Filter::Library(ALL_LIBRARIES.to_owned());
-    let mut items = Vec::new();
-    match state.libraries.as_slice() {
-        [] => items.push((
-            Icon::Library,
-            "All titles".to_owned(),
-            on(ALL_LIBRARIES),
-            show(all()),
-        )),
-        // A single library is everything there is.
-        [only] => items.push((
-            library_icon(only),
-            only.name.clone(),
-            here && !state.favorites,
-            show(all()),
-        )),
-        libraries => {
-            items.push((Icon::Grid, "All".to_owned(), on(ALL_LIBRARIES), show(all())));
-            // Many libraries only fit a pick list, see below.
-            if libraries.len() <= TABS {
-                items.extend(libraries.iter().map(|library| {
-                    (
-                        library_icon(library),
-                        library.name.clone(),
-                        on(&library.name),
-                        show(Filter::Library(library.name.clone())),
-                    )
-                }));
-            }
-        }
+/// Tabs for the libraries. Many of them only fit a pick list.
+fn tabs(state: &State) -> Element<'_, Msg> {
+    let shown = |name: &str| state.downloaded.is_none() && state.library == name;
+    if state.libraries.len() > TABS {
+        let names = state.libraries.iter().map(|l| l.name.clone()).collect();
+        let current = Some(state.library.clone()).filter(|name| shown(name));
+        return ui::pick(names, current, Msg::Tab)
+            .placeholder("Library")
+            .into();
     }
-    items.push((
-        Icon::Heart,
-        FAVORITES.to_owned(),
-        here && state.favorites,
-        show(Filter::Favorites),
-    ));
-    items.push((
-        Icon::Download,
-        "Downloads".to_owned(),
-        app.page == Page::Downloads,
-        Message::Navigate(Page::Downloads),
-    ));
-    let from = match (app.page, app.previous) {
-        (Page::Library, Page::Downloads) => Some(items.len() - 1),
-        (Page::Downloads, Page::Library) if state.favorites => Some(items.len() - 2),
-        (Page::Downloads, Page::Library) => {
-            let named = state.libraries.iter().position(|l| l.name == state.library);
-            Some(
-                named
-                    .filter(|_| state.libraries.len() > 1)
-                    .map_or(0, |i| i + 1),
-            )
-        }
-        _ => None,
-    };
-    let tabs = ui::page_tabs(items, from);
-    if state.libraries.len() <= TABS {
-        return tabs;
-    }
-    let names = with_all(
-        ALL_LIBRARIES,
-        state.libraries.iter().map(|l| l.name.clone()),
-    );
-    let pick = ui::pick(names, Some(state.library.clone()), |name| {
-        Message::Library(Msg::Tab(Filter::Library(name)))
+    let items = state.libraries.iter().map(|library| {
+        (
+            library_icon(library),
+            library.name.clone(),
+            shown(&library.name),
+            Msg::Tab(library.name.clone()),
+        )
     });
-    row![tabs, pick].spacing(theme::S3).align_y(Center).into()
+    ui::page_tabs(items, None)
 }
 
 /// As many libraries still fit as tabs.
-const TABS: usize = 5;
+const TABS: usize = 6;
 
 fn library_icon(library: &Library) -> Icon {
     match library.collection_type.as_deref() {
-        Some("movies") => Icon::Film,
-        _ => Icon::Television,
+        Some("movies") => Icon::Movies,
+        _ => Icon::Series,
     }
 }
 
-/// How the list is sorted, and the button that opens the filters.
-fn sorting(state: &State) -> Element<'_, Msg> {
+/// What is on this computer, the filters, and how the list is sorted.
+fn tools(app: &App) -> Element<'_, Msg> {
+    let state = &app.library;
     let (glyph, order) = if state.ascending() {
-        (Icon::ArrowUp, "Ascending")
+        (Icon::Ascending, "Ascending")
     } else {
-        (Icon::ArrowDown, "Descending")
+        (Icon::Descending, "Descending")
     };
     let filters = match state.active_filters() {
         0 => "Filters".to_owned(),
         count => format!("Filters · {count}"),
     };
-    let tool = |glyph, label: String, lit: bool, message| {
+    let tool = |glyph, label: String, message| {
         button(
             row![
-                ui::icon(glyph, 15.0, theme::TEXT_2),
-                text(label).size(theme::T_SMALL).font(theme::MEDIUM),
+                ui::icon(glyph, 16.0, theme::TEXT_2),
+                text(label).size(theme::T_BODY),
             ]
             .spacing(theme::S2)
             .align_y(Center),
         )
-        .padding([8, 13])
-        .style(theme::option(lit))
+        .padding([6, 12])
         .on_press(message)
     };
-    row![
-        choice(fixed(&SORTS), &state.sort, Filter::Sort),
-        tool(glyph, order.to_owned(), false, Msg::Filter(Filter::Reverse)),
-        tool(
-            Icon::Filter,
-            filters,
-            state.filters_open || state.active_filters() > 0,
-            Msg::ToggleFilters
-        ),
-    ]
-    .spacing(theme::S2)
-    .align_y(Center)
-    .into()
+    let on = state.downloaded.is_some();
+    // While something is on its way, a second button leads to the queue.
+    let waiting = Some(downloads::pending(app)).filter(|n| *n > 0).map(|n| {
+        tool(Icon::Download, format!("{n} left"), Msg::ShowDownloads).style(theme::option(false))
+    });
+    let sorting = row![
+        ui::pick(fixed(&SORTS), Some(state.sort.clone()), |v| Msg::Filter(
+            Filter::Sort(v)
+        ))
+        .text_size(theme::T_BODY)
+        .padding([6, 12])
+        .style(theme::pick_left),
+        tool(glyph, order.to_owned(), Msg::Filter(Filter::Reverse)).style(theme::option_right),
+    ];
+    row![]
+        .push(waiting)
+        .push(
+            tool(
+                Icon::Downloaded,
+                "Downloaded".to_owned(),
+                Msg::ToggleDownloaded,
+            )
+            .style(theme::option(on)),
+        )
+        .push(
+            tool(Icon::Filter, filters, Msg::ToggleFilters).style(theme::option(
+                state.filters_open || state.active_filters() > 0,
+            )),
+        )
+        .push(sorting)
+        .spacing(theme::S2)
+        .align_y(Center)
+        .into()
 }
 
 /// The search, the filters and the view.
@@ -762,6 +813,12 @@ fn filters(state: &State, shown: usize) -> Element<'_, Msg> {
             "Unwatched",
             state.unplayed,
             Msg::Filter(Filter::Unplayed(!state.unplayed)),
+            theme::WATCH,
+        ),
+        ui::chip(
+            FAVORITES,
+            state.favorites,
+            Msg::Filter(Filter::Favorites(!state.favorites)),
             theme::WATCH,
         ),
     ]
@@ -866,6 +923,7 @@ fn poster_card<'a>(
     row_data: &'a LibraryRow,
     size: ViewSize,
     (width, height): (f32, f32),
+    local: bool,
 ) -> Element<'a, Msg> {
     let item = &row_data.item;
     let key = item.has_poster.then(|| ImageKey::Poster(item.id.clone()));
@@ -885,7 +943,8 @@ fn poster_card<'a>(
             .style(theme::bare)
             .on_press(Msg::Open(item.clone()))
     };
-    // Top right the state in Jellyfin, bottom left the connection to AniList.
+    // Top right the state in Jellyfin, bottom left the connection to AniList, bottom right
+    // whether it is on this computer.
     let picture = open(Element::from(stack![
         image,
         container(watch_mark(item))
@@ -897,6 +956,14 @@ fn poster_card<'a>(
             .height(height)
             .padding(theme::S2)
             .align_y(Bottom),
+        container(local.then(|| {
+            poster_mark(Icon::Downloaded, theme::TEXT, theme::alpha(theme::BG, 0.82))
+        }))
+        .width(width)
+        .height(height)
+        .padding(theme::S2)
+        .align_x(iced::Right)
+        .align_y(Bottom),
     ]));
     let words = column![
         text(ui::ellipsize(&item.name, fits))
@@ -992,7 +1059,9 @@ const LIST_WATCH_WIDTH: f32 = 44.0;
 fn visible(app: &App) -> Vec<&LibraryRow> {
     let needle = app.library.search.trim().to_lowercase();
     app.library
-        .rows
+        .downloaded
+        .as_ref()
+        .unwrap_or(&app.library.rows)
         .iter()
         .filter(|r| needle.is_empty() || r.item.name.to_lowercase().contains(&needle))
         .collect()
@@ -1006,11 +1075,12 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
                 "No Jellyfin server yet",
                 "Log in to Jellyfin in Settings to browse your library.",
             )
-        } else if app.library.favorites && !app.library.narrowed() {
+        } else if app.library.downloaded.is_some() {
             ui::empty_state(
-                Icon::Heart,
-                "No favorites yet",
-                "Use the heart on a title page to add a series or movie here.",
+                Icon::Downloaded,
+                "Nothing on this computer yet",
+                "The download button on a title page keeps a movie or a season here for \
+                 watching offline.",
             )
         } else {
             ui::empty_state(
@@ -1030,6 +1100,13 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
             .style(theme::surface)
             .into();
     }
+    cards(app, rows)
+}
+
+/// Titles as cards that share the whole width of the page.
+pub fn cards<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
+    let view = app.library.view;
+    let local = downloads::titles(app);
     // The covers grow into what is left of the line, so the grid reaches both edges.
     let line = app.size.width - 2.0 * ui::PAGE_PADDING;
     let (columns, width) = ui::fit(line, card_size(view.size).0, 0.0, GAP);
@@ -1044,7 +1121,14 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
             return Space::new().height(height).into();
         }
         let cards = chunk.iter().enumerate().map(|(place, r)| {
-            let card = container(poster_card(app, r, view.size, cover)).height(height);
+            let card = container(poster_card(
+                app,
+                r,
+                view.size,
+                cover,
+                local.contains(r.item.id.as_str()),
+            ))
+            .height(height);
             // The first cards come in as a wave from the top left. Those that scroll into
             // view later are just there.
             motion::rise_unless(settled, card, line * 3 + place)
@@ -1078,29 +1162,26 @@ fn lines_shown(scrolled: f32, window: f32, height: f32) -> std::ops::Range<usize
 pub fn view(app: &App) -> Element<'_, Message> {
     let rows = visible(app);
     let state = &app.library;
-    let head = row![
-        tabs(app),
-        ui::spacer(),
-        sorting(state).map(Message::Library)
-    ]
-    .spacing(theme::S4)
-    .align_y(Center);
+    let head = row![tabs(state), ui::spacer(), tools(app)]
+        .spacing(theme::S4)
+        .align_y(Center);
     let filters = state
         .filters_open
-        .then(|| motion::rise(filters(state, rows.len()).map(Message::Library), 0));
+        .then(|| motion::rise(filters(state, rows.len()), 0));
     // Always a column, so opening the filters leaves the grid its widget state.
-    column![
+    let page: Element<'_, Msg> = column![
         column![head].push(filters).spacing(theme::S3),
-        grid(app, rows).map(Message::Library),
+        grid(app, rows),
     ]
-    .spacing(theme::S5)
+    .spacing(theme::S4)
     .padding(iced::Padding {
         top: 0.0,
         right: ui::PAGE_PADDING,
         bottom: theme::S6,
         left: ui::PAGE_PADDING,
     })
-    .into()
+    .into();
+    page.map(Message::Library)
 }
 
 fn episode_card<'a>(
@@ -1237,17 +1318,14 @@ fn seasons(detail: &Detail) -> Vec<u32> {
 }
 
 fn season_tabs(detail: &Detail) -> Element<'_, Msg> {
-    ui::tabs(
-        seasons(detail).into_iter().map(|number| {
-            let label = if number == 0 {
-                "Specials".to_owned()
-            } else {
-                format!("Season {number}")
-            };
-            (label, detail.season == Some(number), Msg::Season(number))
-        }),
-        theme::WATCH,
-    )
+    ui::tabs(seasons(detail).into_iter().map(|number| {
+        let label = if number == 0 {
+            "Specials".to_owned()
+        } else {
+            format!("Season {number}")
+        };
+        (label, detail.season == Some(number), Msg::Season(number))
+    }))
 }
 
 /// Adds a line for every AniList entry after the first one: a season can be split over
@@ -1490,7 +1568,7 @@ fn download_button<'a>(app: &'a App, detail: &'a Detail) -> Element<'a, Msg> {
             },
         )
     };
-    ui::icon_button(glyph, 20.0, theme::TEXT, message, tip, theme::ghost_button)
+    ui::icon_button(glyph, 20.0, theme::TEXT, message, tip, theme::over_picture)
 }
 
 /// The download state of one episode, as a small button in its row.
@@ -1562,7 +1640,7 @@ fn favorite_button(item: &LibraryItem) -> Element<'_, Msg> {
         tint,
         Some(Msg::SetFavorite(item.id.clone(), !item.favorite)),
         tip,
-        theme::ghost_button,
+        theme::over_picture,
     )
 }
 
@@ -1620,7 +1698,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                     Icon::Play,
                     play_label,
                     Msg::Play(item.clone(), next_episode),
-                    theme::primary_pill,
+                    theme::primary,
                     theme::BG,
                 ),
                 ui::icon_button(
@@ -1633,7 +1711,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                     } else {
                         "Mark as watched"
                     },
-                    theme::ghost_button,
+                    theme::over_picture,
                 ),
                 favorite_button(item),
                 download_button(app, detail),
@@ -1703,10 +1781,8 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
             episode_grid(app, item, episodes)
         };
         body = body.push(
-            container(
-                column![column![season_tabs(detail), ui::divider()], list].spacing(theme::S4),
-            )
-            .padding([0.0, ui::PAGE_PADDING]),
+            container(column![season_tabs(detail), list].spacing(theme::S4))
+                .padding([0.0, ui::PAGE_PADDING]),
         );
     }
     let page: Element<'_, Msg> = ui::remembered_scroll(
@@ -1806,10 +1882,10 @@ mod tests {
         let mut state = State::default();
         assert_eq!(state.query().sort, LibrarySort::DateAdded);
         assert!(!state.ascending(), "newest first");
-        assert!(state.shows_everything(), "the order hides nothing");
+        assert!(!state.narrowed(), "the order hides nothing");
         state.apply(Filter::Reverse);
         assert!(state.ascending() && state.query().reversed);
-        assert!(state.shows_everything());
+        assert!(!state.narrowed());
 
         state.apply(Filter::Sort("Name".into()));
         assert!(state.ascending() && !state.query().reversed, "A to Z");
@@ -1821,30 +1897,23 @@ mod tests {
     }
 
     #[test]
-    fn favorites_span_all_libraries_and_a_library_tab_closes_them() {
+    fn favorites_narrow_the_library_that_is_open() {
         let mut state = State {
             libraries: vec![Library {
-                id: "lib-anime".into(),
+                id: "l1".into(),
                 name: "Anime".into(),
                 collection_type: None,
             }],
-            library: "Anime".into(),
             ..State::default()
         };
-        state.apply(Filter::Favorites);
-        let query = state.query();
-        assert!(query.favorites_only);
-        assert_eq!(query.library_id, None, "favorites come from every library");
-        assert!(!state.narrowed(), "the tab alone hides nothing");
-
-        state.apply(Filter::Sort("Year".into()));
-        assert!(!state.narrowed(), "sorting hides nothing either");
-        state.apply(Filter::Unplayed(true));
-        assert!(state.narrowed());
-
         state.apply(Filter::Library("Anime".into()));
+        state.apply(Filter::Favorites(true));
         let query = state.query();
-        assert!(!query.favorites_only);
-        assert_eq!(query.library_id.as_deref(), Some("lib-anime"));
+        assert!(query.favorites_only && state.narrowed());
+        assert_eq!(query.library_id.as_deref(), Some("l1"));
+
+        state.downloaded = Some(vec![]);
+        state.apply(Filter::Library("Anime".into()));
+        assert!(state.downloaded.is_none(), "a library tab shows all again");
     }
 }

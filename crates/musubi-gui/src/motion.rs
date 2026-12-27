@@ -563,6 +563,8 @@ pub struct Marker {
     /// the user just left.
     pub from: Option<usize>,
     pub fill: Color,
+    /// Its border; transparent for none.
+    pub line: Color,
     pub radius: f32,
 }
 
@@ -657,7 +659,11 @@ impl Effect for Marker {
             renderer.fill_quad(
                 Quad {
                     bounds: state.place() + Vector::new(origin.x, origin.y),
-                    border: theme::rounded(self.radius),
+                    border: Border {
+                        color: self.line,
+                        width: 1.0,
+                        radius: self.radius.into(),
+                    },
                     snap: false,
                     ..Quad::default()
                 },
@@ -953,7 +959,7 @@ impl Effect for Glass {
                 Quad {
                     bounds,
                     border: Border {
-                        color: theme::alpha(theme::TEXT, 0.12),
+                        color: theme::LINE,
                         width: 1.0,
                         radius: theme::PILL.into(),
                     },

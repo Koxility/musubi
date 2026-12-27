@@ -19,6 +19,7 @@ mod mapping;
 mod motion;
 mod profile;
 mod quick_connect;
+mod search;
 mod settings;
 mod setup;
 mod sync;

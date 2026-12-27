@@ -283,8 +283,9 @@ fn history(state: &State) -> Element<'_, Msg> {
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.sync;
     let hint = "Where Jellyfin and AniList differ, choose which side is right.";
-    let bar = ui::page_bar(
-        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
+    let bar = ui::page_header(
+        "Sync",
+        Some(hint.to_owned()),
         vec![
             ui::tool(
                 Icon::Sync,

@@ -394,51 +394,50 @@ pub fn page_tabs<'a, M: Clone + 'a>(
                 icon(glyph, 16.0, color),
                 text(label).size(theme::T_BODY).font(theme::MEDIUM),
             ]
-            .spacing(S2)
+            .spacing(6)
             .align_y(Center),
         )
-        .padding([7.0, 13.0])
+        .padding([5.0, 10.0])
         .style(theme::tab_item(active))
         .on_press(message)
         .into()
     });
+    track(row(tabs).spacing(2), on, from)
+}
+
+/// The same without icons, for what a page itself offers to switch between.
+pub fn tabs<'a, M: Clone + 'a>(
+    items: impl IntoIterator<Item = (String, bool, M)>,
+) -> Element<'a, M> {
+    let items: Vec<_> = items.into_iter().collect();
+    let on = items.iter().position(|(_, active, _)| *active);
+    let tabs = items.into_iter().map(|(label, active, message)| {
+        button(text(label).size(theme::T_BODY).font(theme::MEDIUM))
+            .padding([5.0, 10.0])
+            .style(theme::tab_item(active))
+            .on_press(message)
+            .into()
+    });
+    track(row(tabs).spacing(2), on, None)
+}
+
+/// The track of a row of tabs with the mark that glides to the active one.
+fn track<'a, M: 'a>(
+    tabs: impl Into<Element<'a, M>>,
+    on: Option<usize>,
+    from: Option<usize>,
+) -> Element<'a, M> {
     let marked = motion::marked(
-        row(tabs).spacing(2),
+        tabs,
         Marker {
             on,
             from,
-            fill: theme::LINE,
+            fill: theme::INPUT,
+            line: theme::INPUT_LINE,
             radius: theme::RADIUS,
         },
     );
-    container(marked).padding(S1).style(theme::tab_track).into()
-}
-
-pub fn tabs<'a, M: Clone + 'a>(
-    items: impl IntoIterator<Item = (String, bool, M)>,
-    cord: Color,
-) -> Element<'a, M> {
-    let tabs = items.into_iter().map(|(label, active, message)| {
-        let marker = if active { cord } else { Color::TRANSPARENT };
-        button(
-            column![
-                text(label)
-                    .size(theme::T_BODY)
-                    .font(if active { SEMIBOLD } else { theme::MEDIUM }),
-                container(Space::new())
-                    .width(Fill)
-                    .height(2)
-                    .style(theme::solid(marker, 1.0)),
-            ]
-            .spacing(7)
-            .width(Length::Shrink),
-        )
-        .padding(iced::padding::top(6))
-        .style(theme::tab(active))
-        .on_press(message)
-        .into()
-    });
-    row(tabs).spacing(S5).into()
+    container(marked).padding(3).style(theme::tab_track).into()
 }
 
 // Inputs --------------------------------------------------------------------------------
@@ -493,7 +492,7 @@ pub fn pick<'a, M: Clone + 'a>(
         .menu_style(theme::pick_menu)
 }
 
-/// A setting that is on or off: what it does on the left, the switch at the right edge.
+/// A setting that is on or off: the switch, then what it does.
 /// Clicking the text switches as well.
 pub fn setting<'a, M: Clone + 'a>(
     name: &'a str,
@@ -501,19 +500,19 @@ pub fn setting<'a, M: Clone + 'a>(
     value: bool,
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
-    let words = column![text(name).size(theme::T_BODY)]
+    let press = on_toggle(!value);
+    let words = column![text(name).size(theme::T_BODY).font(theme::MEDIUM)]
         .push(hint.map(muted))
-        .spacing(2)
+        .spacing(3)
         .width(Fill);
     row![
-        mouse_area(words).on_press(on_toggle(!value)),
         toggler(value)
             .size(18)
             .style(theme::toggle)
             .on_toggle(on_toggle),
+        mouse_area(words).on_press(press),
     ]
-    .spacing(S4)
-    .align_y(Center)
+    .spacing(S3)
     .into()
 }
 
@@ -587,7 +586,7 @@ pub fn picture<'a, M: Clone + 'a>(
         .into()
 }
 
-/// Round picture of a user, or their initial while there is none.
+/// Picture of a user, or their initial while there is none.
 pub fn avatar<'a, M: Clone + 'a>(
     images: &'a ImageCache,
     key: Option<ImageKey>,
@@ -602,7 +601,7 @@ pub fn avatar<'a, M: Clone + 'a>(
             .width(size)
             .height(size)
             .content_fit(ContentFit::Cover)
-            .border_radius(theme::PILL)
+            .border_radius(theme::RADIUS)
             .into(),
         None => container(
             text(name.chars().next().map_or_else(
@@ -615,7 +614,7 @@ pub fn avatar<'a, M: Clone + 'a>(
         )
         .center_x(size)
         .center_y(size)
-        .style(theme::solid(theme::TEXT, theme::PILL))
+        .style(theme::solid(theme::TEXT, theme::RADIUS))
         .into(),
     };
     match key {
@@ -705,6 +704,8 @@ pub fn with_progress<'a, M: 'a>(
 
 /// Scroll area of a page whose titles open a detail page.
 pub const PAGE_SCROLL: &str = "page";
+/// The field of the search page.
+pub const SEARCH: &str = "search";
 /// The search field for titles on Kura.
 pub const KURA_SEARCH: &str = "kura-search";
 /// Scroll area of the detail page.
@@ -785,6 +786,15 @@ pub struct ShelfEvents<M> {
     pub on_scroll: fn(Scrolled) -> M,
 }
 
+/// Heading of a row or grid of titles.
+pub fn shelf_title<'a, M: 'a>(title: &'a str) -> Element<'a, M> {
+    text(title)
+        .size(theme::T_SHELF)
+        .font(theme::DISPLAY)
+        .color(theme::TEXT)
+        .into()
+}
+
 /// Horizontal row of cards. It scrolls by dragging the cards, with a touchpad swipe, Shift
 /// and the mouse wheel, the thin bar below the cards, and the arrows in its header, because
 /// a plain mouse wheel only scrolls the page.
@@ -817,10 +827,7 @@ pub fn shelf<'a, M: Clone + 'a>(
             theme::over_picture,
         )
     };
-    let heading = text(title)
-        .size(theme::T_SHELF)
-        .font(theme::DISPLAY)
-        .color(theme::TEXT);
+    let heading = shelf_title(title);
     // No bar: the arrows, dragging and the wheel move a shelf.
     let bar = Scrollbar::hidden();
     column![
@@ -872,21 +879,36 @@ pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
         .into()
 }
 
-/// Top of a page that the bar already names: its tabs or a line about it on the left, its
-/// actions on the right.
+/// Head of a part of a page: a line about it or its tabs on the left, its actions on the
+/// right.
 pub fn page_bar<'a, M: 'a>(
     left: impl Into<Element<'a, M>>,
     actions: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
-    column![
-        row![
-            container(left).width(Fill),
-            container(row(actions).spacing(S2).align_y(Center)).padding(iced::padding::bottom(S2)),
-        ]
-        .spacing(S4)
-        .align_y(iced::Bottom),
-        divider(),
+    row![
+        container(left).width(Fill),
+        row(actions).spacing(S2).align_y(Center),
     ]
+    .spacing(S4)
+    .align_y(Center)
+    .into()
+}
+
+/// A part of the settings: its name, what it is about, and the choices.
+pub fn setting_group<'a, M: 'a>(
+    name: &'a str,
+    hint: Option<&'a str>,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    column![
+        text(name)
+            .size(theme::T_SECTION)
+            .font(SEMIBOLD)
+            .color(theme::TEXT),
+    ]
+    .push(hint.map(|hint| text(hint).size(theme::T_BODY).color(theme::TEXT_2)))
+    .push(container(content).padding(iced::padding::top(S2)))
+    .spacing(S2)
     .into()
 }
 
