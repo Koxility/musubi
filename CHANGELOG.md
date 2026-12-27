@@ -4,6 +4,23 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-27
+
+### Changed
+
+- Text, covers, buttons and spacing grow with the window.
+- Covers have the same size on every page.
+- Each genre shows once and in English, whatever language your server uses.
+- Genre tiles are larger, and each has its own picture.
+- *Latest episodes* on Kura shows every title once, with its cover and all languages.
+- Kura's *Calendar* shows the whole week on one page.
+- Kura's requests and download queue are on one page.
+
+### Fixed
+
+- The window shows the Musubi icon on Wayland once Musubi is installed.
+- `Ctrl+1` and `Ctrl+9` switch the page while you type in a search field.
+
 ## [0.10.2] - 2026-12-27
 
 ### Added

@@ -49,6 +49,7 @@ pub fn run(core: Core, video: Option<VideoLink>, hidden: bool) -> anyhow::Result
     )
     .title("Musubi")
     .theme(|app: &App, _window| app.theme())
+    .scale_factor(|app: &App, _window| app.scale)
     .subscription(App::subscription)
     .default_font(theme::BODY);
     for font in theme::FONT_FILES {

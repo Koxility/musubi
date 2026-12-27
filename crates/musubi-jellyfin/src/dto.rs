@@ -197,7 +197,7 @@ impl ItemDto {
             overview: self.overview,
             year: self.production_year,
             status: self.status,
-            genres: self.genres.unwrap_or_default(),
+            genres: musubi_domain::shared_genres(self.genres.unwrap_or_default()),
             community_rating: self.community_rating,
             runtime_secs: self.run_time_ticks.map(ticks_to_secs),
             provider_ids: provider_map(self.provider_ids),

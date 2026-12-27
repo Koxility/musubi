@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use iced::widget::{button, column, container, row, stack, text, text_input};
 use iced::{Bottom, Center, Element, Fill, Padding, Subscription, Task, keyboard};
-use musubi_core::LibraryRow;
 use musubi_core::domain::{KuraTitle, LibraryItem, LibraryQuery, LibrarySort};
+use musubi_core::{LibraryRow, ViewSize};
 
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
@@ -22,10 +22,12 @@ pub const SAME_KEY: Duration = Duration::from_millis(50);
 const FROM_KURA: usize = 18;
 /// Titles drawn for the surprise; the page shows as many as fit on a line.
 const SURPRISES: usize = 24;
-/// Narrowest tile of a genre, and its height.
-const TILE: (f32, f32) = (230.0, 118.0);
+/// Height of the tile of a genre for its width.
+const TILE_SHAPE: f32 = 0.42;
+/// A genre most of the library belongs to says nothing.
+const COMMON: f32 = 2.0 / 3.0;
 /// Width of the search field.
-const FIELD: f32 = 672.0;
+pub const FIELD: f32 = 672.0;
 
 #[derive(Default)]
 pub struct State {
@@ -297,8 +299,9 @@ struct Genre<'a> {
     scene: Option<&'a LibraryItem>,
 }
 
-/// The genres of the library by name. Each gets the picture of its best rated title that no
-/// other genre shows yet, the small genres choosing first.
+/// The genres of the library by name, without those nearly everything belongs to. Each gets
+/// the picture of its best rated title that no other genre shows, the small genres choosing
+/// first.
 fn genres<'a>(rows: &'a [LibraryRow]) -> Vec<Genre<'a>> {
     let mut titles: BTreeMap<&str, Vec<&LibraryItem>> = BTreeMap::new();
     for item in rows.iter().map(|row| &row.item) {
@@ -306,22 +309,22 @@ fn genres<'a>(rows: &'a [LibraryRow]) -> Vec<Genre<'a>> {
             titles.entry(genre).or_default().push(item);
         }
     }
-    let mut sorted: Vec<_> = titles.into_iter().collect();
+    let most = rows.len() as f32 * COMMON;
+    let mut sorted: Vec<_> = titles
+        .into_iter()
+        .filter(|(_, items)| rows.len() < 3 || items.len() as f32 <= most)
+        .collect();
     sorted.sort_by_key(|(name, items)| (items.len(), *name));
     let mut taken = HashSet::new();
     let mut genres: Vec<Genre<'a>> = sorted
         .into_iter()
         .map(|(name, items)| {
             let rating = |item: &LibraryItem| item.community_rating.unwrap_or(0.0);
-            let best = |free: bool| {
-                items
-                    .iter()
-                    .copied()
-                    .filter(|item| item.has_backdrop)
-                    .filter(|item| !free || !taken.contains(item.id.as_str()))
-                    .max_by(|a, b| rating(a).total_cmp(&rating(b)))
-            };
-            let scene = best(true).or_else(|| best(false));
+            let scene = items
+                .iter()
+                .copied()
+                .filter(|item| item.has_backdrop && !taken.contains(item.id.as_str()))
+                .max_by(|a, b| rating(a).total_cmp(&rating(b)));
             taken.extend(scene.map(|item| item.id.as_str()));
             Genre {
                 name,
@@ -334,7 +337,7 @@ fn genres<'a>(rows: &'a [LibraryRow]) -> Vec<Genre<'a>> {
     genres
 }
 
-fn tile<'a>(app: &'a App, genre: &Genre<'a>, width: f32) -> Element<'a, Message> {
+fn tile<'a>(app: &'a App, genre: &Genre<'a>, (width, height): (f32, f32)) -> Element<'a, Message> {
     let key = genre.scene.map(|item| ImageKey::Scene(item.id.clone()));
     let count = match genre.count {
         1 => "1 title".to_owned(),
@@ -347,10 +350,10 @@ fn tile<'a>(app: &'a App, genre: &Genre<'a>, width: f32) -> Element<'a, Message>
             .color(theme::alpha(theme::TEXT, 0.75)),
     ];
     let face = stack![
-        ui::picture(&app.images, key, width, TILE.1, Message::WantImage),
+        ui::picture(&app.images, key, width, height, Message::WantImage),
         container(words)
             .width(width)
-            .height(TILE.1)
+            .height(height)
             .padding(theme::S3)
             .align_y(Bottom)
             .style(theme::tile_shade),
@@ -371,17 +374,30 @@ fn genre_tiles(app: &App) -> Option<Element<'_, Message>> {
         return None;
     }
     let line = app.size.width - 2.0 * ui::PAGE_PADDING;
-    let (columns, width) = ui::fit(line, TILE.0, 0.0, theme::S4);
-    let lines = genres.chunks(columns).enumerate().map(|(line, chunk)| {
-        let tiles = chunk.iter().enumerate().map(|(place, genre)| {
-            motion::rise_unless(app.settled(), tile(app, genre, width), line * 3 + place)
-        });
-        row(tiles).spacing(theme::S4).into()
+    let (columns, width) = ui::fit(line, ui::WIDE, ui::GAP);
+    let height = (width * TILE_SHAPE).floor();
+    let mut genres = genres.into_iter();
+    let shares = ui::spread(genres.len(), columns);
+    let lines = shares.into_iter().enumerate().map(|(place, share)| {
+        // Every line reaches both edges, also one with fewer tiles.
+        let gaps = ui::GAP * (share - 1) as f32;
+        let size = (((line - gaps) / share as f32).floor(), height);
+        let tiles = genres
+            .by_ref()
+            .take(share)
+            .enumerate()
+            .map(|(index, genre)| {
+                motion::rise_unless(app.settled(), tile(app, &genre, size), place * 3 + index)
+            });
+        row(tiles.collect::<Vec<_>>()).spacing(ui::GAP).into()
     });
     Some(
-        column![ui::shelf_title("Genres"), column(lines).spacing(theme::S4)]
-            .spacing(theme::S3)
-            .into(),
+        column![
+            ui::shelf_title("Genres"),
+            column(lines.collect::<Vec<_>>()).spacing(ui::GAP)
+        ]
+        .spacing(theme::S3)
+        .into(),
     )
 }
 
@@ -408,7 +424,7 @@ fn surprise(app: &App) -> Option<Element<'_, Message>> {
     Some(
         column![
             row![ui::shelf_title("Surprise me"), ui::spacer(), again].align_y(Center),
-            library::cards(app, rows).map(Message::Library),
+            library::cards(app, rows, ViewSize::Medium).map(Message::Library),
         ]
         .spacing(theme::S3)
         .into(),
@@ -431,7 +447,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             page = page.push(
                 column![
                     ui::shelf_title(state.genre.as_deref().unwrap_or("In your library")),
-                    library::cards(app, rows.iter().collect()).map(Message::Library),
+                    library::cards(app, rows.iter().collect(), ViewSize::Medium)
+                        .map(Message::Library),
                 ]
                 .spacing(theme::S3),
             );
@@ -499,5 +516,16 @@ mod tests {
             shown,
             [("Drama", 2, Some("good")), ("Music", 1, Some("best"))]
         );
+
+        // What nearly everything belongs to gets no tile, and no picture shows twice.
+        let rows = [
+            row("a", 9.0, &["Animation", "Mecha", "Sci-Fi"]),
+            row("b", 8.0, &["Animation"]),
+            row("c", 7.0, &["Animation"]),
+        ];
+        let genres = super::genres(&rows);
+        let names: Vec<_> = genres.iter().map(|g| g.name).collect();
+        assert_eq!(names, ["Mecha", "Sci-Fi"]);
+        assert!(genres[0].scene.is_some() && genres[1].scene.is_none());
     }
 }

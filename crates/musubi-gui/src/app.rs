@@ -167,8 +167,10 @@ pub struct App {
     pub frame: Instant,
     /// The account menu is open.
     pub menu: bool,
-    /// Size of the window; the bar at the top adapts to it.
+    /// Size of the window in the measures everything is laid out in, see `scale`.
     pub size: iced::Size,
+    /// How much larger everything is drawn, by the size of the window.
+    pub scale: f32,
     /// Whether the user works with this window. Endless motion rests otherwise.
     pub focused: bool,
     /// When the visible view last changed; it fades in from then.
@@ -254,6 +256,22 @@ fn on_key(event: keyboard::Event) -> Option<Message> {
     }
 }
 
+/// Text fields take Ctrl+1 and Ctrl+9 for digits, because these two have no control
+/// character. They switch the page there as well.
+fn on_taken_key(event: iced::Event, status: iced::event::Status) -> Option<Message> {
+    let iced::Event::Keyboard(event) = event else {
+        return None;
+    };
+    let is_digit = matches!(
+        &event,
+        keyboard::Event::KeyPressed { key: Key::Character(c), modifiers, .. }
+            if modifiers.control() && c.parse::<u8>().is_ok()
+    );
+    (is_digit && status == iced::event::Status::Captured)
+        .then(|| on_key(event))
+        .flatten()
+}
+
 fn unix_now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -309,6 +327,7 @@ impl App {
             view_changed_at: Instant::now(),
             menu: false,
             size: window::SIZE,
+            scale: 1.0,
             focused: true,
             auth,
             config,
@@ -347,6 +366,7 @@ impl App {
         Subscription::batch([
             Subscription::run_with(CoreHandle(self.core.clone()), core_events),
             keyboard::listen().filter_map(on_key),
+            iced::event::listen_with(|event, status, _| on_taken_key(event, status)),
             if self.page == Page::Search {
                 search::subscription()
             } else {
@@ -686,7 +706,7 @@ impl App {
                 self.help = !self.help;
             }
             Message::ToggleMenu => self.menu = !self.menu,
-            Message::Resized(size) => self.size = size,
+            Message::Resized(size) => return window::resized(self, size),
             Message::Focused(focused) => self.focused = focused,
             Message::Scrolled(to) => self.scrolled(to),
             Message::Frame(at) => {
@@ -1381,5 +1401,28 @@ pub mod tests {
         let nine = press(Key::Character("9".into()), keyboard::Modifiers::CTRL);
         assert!(matches!(nine, Some(Message::Navigate(Page::KuraDiscover))));
         assert!(press(Key::Character("2".into()), keyboard::Modifiers::empty()).is_none());
+    }
+
+    #[test]
+    fn a_text_field_does_not_swallow_the_page_shortcuts() {
+        let pressed = |modifiers| {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Character("9".into()),
+                modified_key: Key::Character("9".into()),
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Digit9),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: Some("9".into()),
+                repeat: false,
+            })
+        };
+        use iced::event::Status;
+        let ctrl = keyboard::Modifiers::CTRL;
+        let taken = on_taken_key(pressed(ctrl), Status::Captured);
+        assert!(matches!(taken, Some(Message::Navigate(Page::KuraDiscover))));
+        // The others already arrive through the usual way.
+        assert!(on_taken_key(pressed(ctrl), Status::Ignored).is_none());
+        let plain = pressed(keyboard::Modifiers::empty());
+        assert!(on_taken_key(plain, Status::Captured).is_none());
     }
 }

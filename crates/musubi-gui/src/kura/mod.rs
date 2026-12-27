@@ -9,17 +9,18 @@ mod title;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::{Row, column, container, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::KuraFront;
 use musubi_core::domain::{
     CalendarDay, KuraCatalog, KuraLanguage, KuraOrdered, KuraQueue, KuraRequest, KuraSeries,
-    KuraSite, KuraTitle, RequestAction,
+    KuraSite, KuraTitle, RequestAction, release_cards,
 };
 
 use crate::app::{App, Message, Page};
 use crate::images::ImageKey;
-use crate::{theme, ui};
+use crate::{theme, topbar, ui};
 
 pub use title::dialog;
 
@@ -33,13 +34,6 @@ const POLL_SECONDS: i64 = 3;
 const STALE_SECONDS: i64 = 10 * 60;
 
 type SeriesKey = (KuraSite, String);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Tab {
-    #[default]
-    Requests,
-    Queue,
-}
 
 #[derive(Default)]
 pub struct State {
@@ -62,7 +56,6 @@ pub struct State {
     calendar: Option<(Vec<CalendarDay>, i64)>,
     calendar_error: Option<String>,
     day: usize,
-    tab: Tab,
     requests: Option<Vec<KuraRequest>>,
     queue: Option<KuraQueue>,
     poll_error: Option<String>,
@@ -85,7 +78,6 @@ impl State {
     /// Back to the first tabs with nothing searched, for a visit from another page.
     pub fn start_over(&mut self) {
         self.clear_search();
-        self.tab = Tab::default();
         self.day = self.calendar.as_ref().map_or(0, |(days, _)| {
             days.iter().position(|d| d.today).unwrap_or(0)
         });
@@ -147,7 +139,6 @@ pub enum Msg {
     Submit,
     ClearSearch,
     Day(usize),
-    Tab(Tab),
     /// Opens a title, with the episode it was found by.
     Open(KuraTitle, Option<(u32, u32)>),
     Close,
@@ -371,6 +362,7 @@ fn loaded(app: &mut App, answer: Loaded) -> Task<Message> {
         Loaded::Sites(Err(error)) => state.front_error = Some(error),
         Loaded::Front(site, Ok(front)) => {
             state.fronts.insert(site, (front, now));
+            return look_up_listed(app);
         }
         Loaded::Front(site, Err(error)) => {
             if state.site.as_ref() == Some(&site) {
@@ -449,10 +441,11 @@ fn loaded(app: &mut App, answer: Loaded) -> Task<Message> {
     Task::none()
 }
 
-/// Covers looked up for the requests and the queue at most.
-const LISTED: usize = 30;
+/// Covers looked up for the requests, the queue and the latest episodes at most.
+const LISTED: usize = 60;
 
-/// Reads the pages of requested and queued titles once: only those have their covers.
+/// Reads the pages of titles that are only known by their place on the site once: only those
+/// have their covers.
 fn look_up_listed(app: &mut App) -> Task<Message> {
     let state = &app.kura;
     let requests = state.requests.iter().flatten();
@@ -462,7 +455,11 @@ fn look_up_listed(app: &mut App) -> Task<Message> {
     let queue = state.queue.as_ref().map(KuraQueue::titles);
     let queued = queue.into_iter().flatten().map(|t| (t.site, t.slug));
     let mut keys: Vec<SeriesKey> = Vec::new();
-    for key in queued.chain(requested) {
+    let front = state.site.as_ref().and_then(|site| state.fronts.get(site));
+    let released = front.map(|(front, _)| release_cards(&front.releases));
+    let released = released.into_iter().flatten().take(discover::RELEASES);
+    let released = released.map(|card| (card.release.site, card.release.slug));
+    for key in queued.chain(requested).chain(released) {
         let known = state.series.contains_key(&key) || state.looked_up.contains(&key);
         if !known && !keys.contains(&key) && state.looked_up.len() + keys.len() < LISTED {
             keys.push(key);
@@ -526,11 +523,18 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Day(index) => {
             app.kura.day = index;
-            app.view_changed();
-        }
-        Msg::Tab(tab) => {
-            app.kura.tab = tab;
-            app.view_changed();
+            let day = iced::widget::selector::id(calendar::section(index));
+            return iced::widget::selector::find(day).then(|found| match found {
+                // The page scrolls below the bar.
+                Some(day) => ui::scroll_to(ui::Scrolled {
+                    id: ui::PAGE_SCROLL,
+                    offset: AbsoluteOffset {
+                        x: 0.0,
+                        y: day.bounds().y - topbar::HEIGHT,
+                    },
+                }),
+                None => Task::none(),
+            });
         }
         Msg::Open(title, episode) => return open(app, title, episode),
         Msg::Close => {
@@ -593,28 +597,6 @@ fn page<'a>(header: Element<'a, Msg>, content: Element<'a, Msg>) -> Element<'a, 
 /// Covers of titles from any site, for the search.
 pub fn cards<'a>(app: &'a App, titles: Vec<&'a KuraTitle>) -> Element<'a, Msg> {
     discover::grid(app, titles)
-}
-
-/// Content with cover grids. It hangs out by the inset of the cards, so that the covers line
-/// up with the page; everything else goes through [`inset`].
-fn padded_grids<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
-    let side = ui::PAGE_PADDING - ui::CARD_INSET;
-    container(content)
-        .padding(iced::Padding {
-            top: 0.0,
-            right: side,
-            bottom: theme::S6,
-            left: side,
-        })
-        .width(Fill)
-        .into()
-}
-
-fn inset<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(content)
-        .padding([0.0, ui::CARD_INSET])
-        .width(Fill)
-        .into()
 }
 
 /// Content of a page with the side padding they share.

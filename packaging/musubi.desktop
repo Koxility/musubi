@@ -7,4 +7,4 @@ Icon=musubi
 Terminal=false
 Categories=AudioVideo;Video;Player;
 Keywords=anime;jellyfin;anilist;
-StartupWMClass=io.github.musubi.Musubi
+StartupWMClass=musubi

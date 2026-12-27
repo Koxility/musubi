@@ -1073,22 +1073,50 @@ pub fn pair<'a, M: 'a>(
     }
 }
 
-/// How many covers of at least `min` width fit, each with `inset` around it and `gap`
-/// between, and how wide they get when they share the whole line.
-pub fn fit(available: f32, min: f32, inset: f32, gap: f32) -> (usize, f32) {
-    let card = min + 2.0 * inset;
-    let columns = (((available + gap) / (card + gap)).floor() as usize).max(1);
+/// Width every cover is meant to have; [`fit`] adjusts it so that a line comes out even.
+pub const COVER: f32 = 220.0;
+/// Between covers.
+pub const GAP: f32 = 20.0;
+/// Pictures in landscape next to covers: shelves, episodes, and the tiles of genres.
+pub const WIDE: f32 = COVER * 1.45;
+
+/// The width covers are meant to have in a size preset.
+pub fn cover(size: ViewSize) -> f32 {
+    match size {
+        ViewSize::Small => COVER * 0.75,
+        ViewSize::Medium => COVER,
+        ViewSize::Large => COVER * 1.25,
+    }
+}
+
+/// How many things of about the width `want` make up a line, and how wide each gets when
+/// they share all of it.
+pub fn fit(available: f32, want: f32, gap: f32) -> (usize, f32) {
+    let columns = (((available + gap) / (want + gap)).round() as usize).max(1);
     let line = available - gap * (columns - 1) as f32;
-    (columns, (line / columns as f32 - 2.0 * inset).floor())
+    (columns, (line / columns as f32).floor())
+}
+
+/// Width of the covers on a page that uses the whole window.
+pub fn page_cover(window: Size) -> f32 {
+    fit(window.width - 2.0 * PAGE_PADDING, COVER, GAP).1
+}
+
+/// Spreads `count` things over lines of at most `columns`, as evenly as it goes.
+pub fn spread(count: usize, columns: usize) -> Vec<usize> {
+    let lines = count.div_ceil(columns.max(1));
+    (0..lines)
+        .map(|line| count / lines + usize::from(line < count % lines))
+        .collect()
 }
 
 /// Lays cards side by side in as many equal columns as `min` allows.
 pub fn columns<'a, M: 'a>(available: f32, min: f32, items: Vec<Element<'a, M>>) -> Element<'a, M> {
-    let count = (((available + S3) / (min + S3)).floor() as usize).max(1);
-    let mut lines = Column::new().spacing(S3);
+    let count = (((available + S4) / (min + S4)).floor() as usize).max(1);
+    let mut lines = Column::new().spacing(S4);
     let mut items = items.into_iter().peekable();
     while items.peek().is_some() {
-        let mut line = Row::new().spacing(S3);
+        let mut line = Row::new().spacing(S4);
         for _ in 0..count {
             line =
                 line.push(container(items.next().unwrap_or_else(|| spacer().into())).width(Fill));
@@ -1098,12 +1126,9 @@ pub fn columns<'a, M: 'a>(available: f32, min: f32, items: Vec<Element<'a, M>>) 
     lines.into()
 }
 
-/// Inset of a clickable cover card, so its hover surface has an edge.
-pub const CARD_INSET: f32 = S2;
-
-/// Rows of cover cards.
+/// Lines of cover cards.
 pub fn card_grid<'a, M: 'a>(columns: usize, cards: Vec<Element<'a, M>>) -> Element<'a, M> {
-    let mut lines = Column::new().spacing(S2);
+    let mut lines = Column::new().spacing(S5);
     let cards = cards.into_iter().enumerate();
     let mut cards = cards
         .map(|(index, card)| {
@@ -1111,8 +1136,8 @@ pub fn card_grid<'a, M: 'a>(columns: usize, cards: Vec<Element<'a, M>>) -> Eleme
         })
         .peekable();
     while cards.peek().is_some() {
-        let line = cards.by_ref().take(columns);
-        lines = lines.push(row(line).spacing(S1));
+        let line = cards.by_ref().take(columns.max(1));
+        lines = lines.push(row(line).spacing(GAP));
     }
     lines.into()
 }
@@ -1275,14 +1300,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covers_share_the_line_and_never_shrink() {
-        for width in [300.0_f32, 700.0, 1331.0, 2500.0] {
-            let (columns, cover) = fit(width, 156.0, 8.0, 4.0);
-            assert!(cover >= 155.0, "{cover} at {width}");
-            let used = columns as f32 * (cover + 16.0) + (columns - 1) as f32 * 4.0;
+    fn covers_share_the_line_and_keep_about_their_size() {
+        for width in [864.0_f32, 1184.0, 1604.0, 1990.0, 2480.0] {
+            let (columns, cover) = fit(width, COVER, GAP);
+            assert!((cover / COVER - 1.0).abs() < 0.13, "{cover} at {width}");
+            let used = columns as f32 * cover + (columns - 1) as f32 * GAP;
             assert!(used <= width && width - used < columns as f32 + 1.0);
         }
-        assert_eq!(fit(50.0, 156.0, 8.0, 4.0).0, 1);
+        assert_eq!(fit(50.0, COVER, GAP).0, 1);
+        assert_eq!(fit(1990.0, COVER, GAP).0, 8);
+    }
+
+    #[test]
+    fn lines_are_spread_evenly() {
+        assert_eq!(spread(14, 6), [5, 5, 4]);
+        assert_eq!(spread(12, 6), [6, 6]);
+        assert_eq!(spread(3, 6), [3]);
+        assert!(spread(0, 6).is_empty());
     }
 
     #[test]

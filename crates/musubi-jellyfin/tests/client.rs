@@ -74,7 +74,11 @@ async fn items_send_filters_and_pages_until_complete() {
     Mock::given(method("GET"))
         .and(path("/Items"))
         .and(query_param("userId", "u"))
-        .and(query_param("genres", "Action|Drama, Tragic"))
+        // Every name a server may use for the genre.
+        .and(query_param(
+            "genres",
+            "Action|Action & Adventure|Drama, Tragic",
+        ))
         .and(query_param("years", "2019,2020"))
         .and(query_param("seriesStatus", "Ended"))
         .and(query_param("startIndex", "0"))
