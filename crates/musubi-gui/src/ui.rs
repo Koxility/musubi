@@ -41,12 +41,28 @@ pub fn with_tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
+    tip(content, label, Position::Top)
+}
+
+/// The same with the hint on the right, for what sits at the left edge of the window.
+pub fn with_tip_right<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    tip(content, label, Position::Right)
+}
+
+fn tip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    position: Position,
+) -> Element<'a, M> {
     tooltip(
         content,
         container(text(label).size(theme::T_LABEL))
             .padding([5, 9])
             .style(theme::tooltip),
-        Position::Top,
+        position,
     )
     .gap(8)
     .into()
@@ -269,6 +285,19 @@ pub fn countdown(seconds: i64) -> String {
     }
 }
 
+/// How long ago something was, e.g. `5 minutes ago`.
+pub fn ago(now: i64, at: i64) -> String {
+    let minutes = (now - at).max(0) / 60;
+    match minutes {
+        0 => "just now".to_owned(),
+        1 => "a minute ago".to_owned(),
+        2..60 => format!("{minutes} minutes ago"),
+        60..120 => "an hour ago".to_owned(),
+        120..2_880 => format!("{} hours ago", minutes / 60),
+        _ => format!("{} days ago", minutes / 1_440),
+    }
+}
+
 pub fn format_time(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
@@ -320,7 +349,16 @@ pub fn muted<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(label).size(theme::T_SMALL).color(theme::TEXT_2).into()
 }
 
-/// Beschriftung über einem Feld oder einer Kennzahl.
+/// Name of a field in a form.
+pub fn field_name<'a, M: 'a>(value: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    text(value)
+        .size(theme::T_BODY)
+        .font(theme::MEDIUM)
+        .color(theme::TEXT)
+        .into()
+}
+
+/// Small line above a control.
 pub fn label<'a, M: 'a>(value: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(value)
         .size(theme::T_LABEL)
@@ -448,7 +486,7 @@ pub fn field<'a, M: Clone + 'a>(
     on_input: impl Fn(String) -> M + 'a,
 ) -> Element<'a, M> {
     column![
-        label(name),
+        field_name(name),
         text_input("", value)
             .on_input(on_input)
             .size(theme::T_BODY)
@@ -466,7 +504,7 @@ pub fn secret_field<'a, M: Clone + 'a>(
     on_submit: Option<M>,
 ) -> Element<'a, M> {
     column![
-        label(name),
+        field_name(name),
         text_input("", value)
             .secure(true)
             .on_input(on_input)
@@ -492,7 +530,7 @@ pub fn pick<'a, M: Clone + 'a>(
         .menu_style(theme::pick_menu)
 }
 
-/// A setting that is on or off: the switch, then what it does.
+/// A setting that is on or off: what it does on the left, the switch on the right.
 /// Clicking the text switches as well.
 pub fn setting<'a, M: Clone + 'a>(
     name: &'a str,
@@ -501,19 +539,50 @@ pub fn setting<'a, M: Clone + 'a>(
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
     let press = on_toggle(!value);
-    let words = column![text(name).size(theme::T_BODY).font(theme::MEDIUM)]
+    let words = column![field_name(name)]
         .push(hint.map(muted))
-        .spacing(3)
+        .spacing(2)
         .width(Fill);
     row![
+        mouse_area(words).on_press(press),
         toggler(value)
             .size(18)
             .style(theme::toggle)
             .on_toggle(on_toggle),
-        mouse_area(words).on_press(press),
     ]
-    .spacing(S3)
+    .spacing(S4)
+    .align_y(Center)
     .into()
+}
+
+/// Settings below each other with hairlines between them.
+pub fn setting_list<'a, M: 'a>(settings: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let last = settings.len().saturating_sub(1);
+    let rows = settings.into_iter().enumerate().map(|(index, setting)| {
+        let edge = |outer| if outer { 0.0 } else { S3 };
+        container(setting)
+            .padding(iced::padding::top(edge(index == 0)).bottom(edge(index == last)))
+            .into()
+    });
+    divided(rows.collect()).into()
+}
+
+/// A choice of a few, as boxes that share the line.
+pub fn choices<'a, M: Clone + 'a>(
+    name: &'a str,
+    options: impl IntoIterator<Item = (&'a str, bool, M)>,
+) -> Element<'a, M> {
+    let boxes = options.into_iter().map(|(label, active, message)| {
+        button(text(label).size(theme::T_BODY).font(theme::MEDIUM))
+            .width(Fill)
+            .padding(S3)
+            .style(theme::choice(active))
+            .on_press(message)
+            .into()
+    });
+    column![field_name(name), row(boxes).spacing(S3)]
+        .spacing(S2)
+        .into()
 }
 
 /// Schalter mit Beschriftung.
@@ -744,15 +813,6 @@ pub fn remembered_scroll<'a, M: 'a>(
         .into()
 }
 
-/// Vertical scroll area with the app's narrow bar.
-pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    scrollable(content)
-        .width(Fill)
-        .height(Fill)
-        .style(theme::scroll)
-        .into()
-}
-
 /// Kopf einer Seite: Titel, kurze Erklärung und Aktionen rechts.
 pub fn page_header<'a, M: 'a>(
     title: &'a str,
@@ -894,22 +954,91 @@ pub fn page_bar<'a, M: 'a>(
     .into()
 }
 
+fn panel_head<'a, M: 'a>(
+    name: impl text::IntoFragment<'a>,
+    hint: Option<&'a str>,
+    action: Option<Element<'a, M>>,
+) -> Row<'a, M> {
+    let words = column![
+        text(name)
+            .size(theme::T_PANEL)
+            .font(SEMIBOLD)
+            .color(theme::TEXT),
+    ]
+    .push(hint.map(muted))
+    .spacing(S1)
+    .width(Fill);
+    row![words].push(action).spacing(S3).align_y(Center)
+}
+
+/// A card with a name, a line about it, and something to do at its top right.
+pub fn panel<'a, M: 'a>(
+    name: impl text::IntoFragment<'a>,
+    hint: Option<&'a str>,
+    action: Option<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    card(column![panel_head(name, hint, action), content.into()].spacing(S3))
+}
+
+/// A card for a single thing to do.
+pub fn action_panel<'a, M: 'a>(
+    name: &'a str,
+    hint: &'a str,
+    action: Element<'a, M>,
+) -> Element<'a, M> {
+    card(panel_head(name, Some(hint), Some(action)))
+}
+
 /// A part of the settings: its name, what it is about, and the choices.
 pub fn setting_group<'a, M: 'a>(
     name: &'a str,
     hint: Option<&'a str>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    column![
-        text(name)
-            .size(theme::T_SECTION)
-            .font(SEMIBOLD)
-            .color(theme::TEXT),
-    ]
-    .push(hint.map(|hint| text(hint).size(theme::T_BODY).color(theme::TEXT_2)))
-    .push(container(content).padding(iced::padding::top(S2)))
-    .spacing(S2)
-    .into()
+    panel(name, hint, None, content)
+}
+
+/// The way from a card to the page with all of it.
+pub fn view_all<'a, M: Clone + 'a>(message: M) -> Element<'a, M> {
+    link("View all", message)
+}
+
+/// Text that leads somewhere.
+pub fn link<'a, M: Clone + 'a>(label: &'a str, message: M) -> Element<'a, M> {
+    button(text(label).size(theme::T_SMALL))
+        .padding(0)
+        .style(theme::link)
+        .on_press(message)
+        .into()
+}
+
+/// Content of a page next to the panel on the left.
+pub fn beside_panel<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(content)
+        .width(Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: S5,
+            bottom: S5,
+            left: S5,
+        })
+        .into()
+}
+
+/// Two parts side by side while there is room, else below each other.
+pub fn pair<'a, M: 'a>(
+    wide: bool,
+    left: impl Into<Element<'a, M>>,
+    right: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    if wide {
+        row![container(left).width(Fill), container(right).width(Fill)]
+            .spacing(S4)
+            .into()
+    } else {
+        column![left.into(), right.into()].spacing(S4).into()
+    }
 }
 
 /// How many covers of at least `min` width fit, each with `inset` around it and `gap`
@@ -976,22 +1105,23 @@ pub fn divider<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-/// Kennzahl mit Beschriftung darunter.
-pub fn stat<'a, M: 'a>(value: String, name: &'a str, color: Color) -> Element<'a, M> {
-    container(
+/// Key figure: what it counts, and the number below it.
+pub fn stat<'a, M: 'a>(glyph: Icon, name: &'a str, value: String, color: Color) -> Element<'a, M> {
+    card(
         column![
+            row![
+                icon(glyph, 16.0, theme::TEXT_2),
+                text(name).size(theme::T_BODY).color(theme::TEXT_2),
+            ]
+            .spacing(S2)
+            .align_y(Center),
             text(value)
-                .size(theme::T_SECTION)
+                .size(theme::T_NUMBER)
                 .font(theme::DISPLAY)
                 .color(color),
-            label(name),
         ]
-        .spacing(2),
+        .spacing(S1),
     )
-    .padding([S3, S4])
-    .width(Fill)
-    .style(theme::inset)
-    .into()
 }
 
 /// Waagerechter Balken: Anteil `fraction` in Farbe, der Rest als Spur.
@@ -1121,6 +1251,14 @@ mod tests {
             assert!(used <= width && width - used < columns as f32 + 1.0);
         }
         assert_eq!(fit(50.0, 156.0, 8.0, 4.0).0, 1);
+    }
+
+    #[test]
+    fn ago_names_the_largest_unit() {
+        assert_eq!(ago(1_000, 990), "just now");
+        assert_eq!(ago(1_000 + 5 * 60, 1_000), "5 minutes ago");
+        assert_eq!(ago(1_000 + 3 * 3_600, 1_000), "3 hours ago");
+        assert_eq!(ago(1_000 + 3 * 86_400, 1_000), "3 days ago");
     }
 
     #[test]

@@ -124,7 +124,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 ## Getting started
 
-Start Musubi from your application launcher or with `musubi`. A short setup walks you through four steps. You can skip any of them and run the wizard again under *Settings → About*.
+Start Musubi from your application launcher or with `musubi`. A short setup walks you through four steps. You can skip any of them and run the wizard again under *Settings → Overview*.
 
 1. **Jellyfin.** Enter your server address, user name and password. The password is only used for this login and is never stored. Or click *Use Quick Connect* and approve the code in a Jellyfin app you are already logged in to. An API key works too.
 2. **AniList.** Click *Log in with AniList*. Your browser opens AniList; approve Musubi there and you are logged in. AniList issues a token that is personal to your account, and there is nothing to copy or paste.
@@ -154,7 +154,7 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 |---|---|
 | **Home** | A banner with random titles, then rows for what to continue, what is new, your favorites and two genres |
 | **Library** | Browse, search and filter your Jellyfin library and your favorites; open a title for its seasons, episodes and AniList entry |
-| **AniList** | Airing titles, everything in progress, and your anime and manga lists with editing and `+1` |
+| **AniList** | Overview with airing titles, the latest changes and everything in progress; your anime and manga lists with editing and `+1` |
 | **Profile** | Your AniList statistics for anime and manga |
 | **Discover** | Search the sites of your Kura server, see the latest episodes, and request a title |
 | **Calendar** | When new episodes come out this week, from Kura |
@@ -162,9 +162,9 @@ AniList tokens are valid for one year. Musubi reminds you 14 days before yours e
 | **Search** | Find titles in your library and on Kura, or start from a genre |
 | **Mapping** | Check and change which AniList entry each season belongs to |
 | **Sync** | Compare Jellyfin and AniList and apply differences in either direction |
-| **Settings** | Accounts, playback, the banner, downloads and updates; every change is saved at once |
+| **Settings** | Overview of connections, storage and updates; playback, the banner, downloads and accounts. Every change is saved at once |
 
-The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server connected, *Kura*. The pages of an area are tabs at the top of the page; in the library these are your libraries. *Downloaded* there shows only what is on this computer, and *Filters* narrows the list, for example to your favorites. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
+The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server connected, *Kura*. AniList and Settings list their pages in a panel on the left, which shrinks to icons in a narrow window. Kura and the library have tabs at the top of the page; in the library these are your libraries. *Downloaded* there shows only what is on this computer, and *Filters* narrows the list, for example to your favorites. Your name at the right end of the bar opens a menu with *Settings*, the keyboard shortcuts, which accounts are connected, and the version.
 
 The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Home* you choose the library for the banner, and turn off trailers in it. *Reduce motion* under *General* turns off the animations.
 
@@ -172,13 +172,13 @@ Library (under *Filters*) and AniList have a view switch: grid or list, each in 
 
 ### Kura
 
-With your own [Kura](https://github.com/Koxility/kura) server you can ask for new titles from within Musubi. Create an API key in Kura under *Settings → User → API keys*, then enter Kura's address and the key in Musubi's *Settings*. The bar at the top then has a *Kura* area with *Discover*, *Calendar* and *Requests*.
+With your own [Kura](https://github.com/Koxility/kura) server you can ask for new titles from within Musubi. Create an API key in Kura under *Settings → User → API keys*, then enter Kura's address and the key under *Settings → Kura* in Musubi. The bar at the top then has a *Kura* area with *Discover*, *Calendar* and *Requests*.
 
 With a user's key, a title you pick becomes a request that an admin of the server decides on. With an admin's key it goes straight into the download queue, and you can accept or reject the requests of others.
 
 ### Updates
 
-Musubi checks GitHub for a newer release every time it starts. When one is out, a small blue **Update** pill appears next to your picture at the top right, and the **Update** button at the bottom of *Settings* turns blue; otherwise that button is greyed out. What the button does depends on how Musubi was installed:
+Musubi checks GitHub for a newer release every time it starts. When one is out, a small blue **Update** pill appears next to your picture at the top right, and the **Update** button under *Settings → Overview* turns blue; otherwise that button is greyed out. What the button does depends on how Musubi was installed:
 
 | Installed with | The button |
 |---|---|
@@ -202,7 +202,7 @@ While an intro, a recap or the credits play, a button at the bottom right skips 
 
 The times come from your Jellyfin server: version 10.10 or newer, with a plugin that detects them, such as [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
 
-When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* in *Settings* switches this off. If neither source has times, no button appears.
+When the server has no times for what you play, Musubi asks [TheIntroDB](https://theintrodb.org), a free community database. It sends the ID of the series or movie on TheTVDB, TMDB or IMDb, the season and episode number and the runtime, nothing about you, your accounts or your server; like any website, TheIntroDB sees your IP address. The answers are kept in memory only, until you close Musubi. *Look up missing times online* under *Settings → Playback* switches this off. If neither source has times, no button appears.
 
 ### Preview pictures
 

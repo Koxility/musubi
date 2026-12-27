@@ -2,49 +2,70 @@
 
 use iced::widget::{column, container, row, slider, text};
 use iced::{Center, Element, Fill, Task};
-use musubi_core::domain::{KuraAccount, SegmentKind};
+use musubi_core::domain::{ItemKind, KuraAccount, SegmentKind, format_size};
 use musubi_core::{BannerSource, Config, PlayerConfig, Service, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
-use crate::app::{App, COMMIT, Message, VERSION};
+use crate::app::{App, COMMIT, Message, Page, VERSION};
+use crate::icons::Icon;
 use crate::{
-    downloads, hero, logo, motion, quick_connect, setup, theme, ui, updates, whats_new, window,
+    downloads, hero, motion, quick_connect, setup, sync, theme, ui, updates, whats_new, window,
 };
 
 /// Whoever answers the online lookup of skip times.
 const SKIP_TIMES_URL: &str = "https://theintrodb.org";
-/// Widest the settings get, so a line stays short enough to read.
-const PAGE_WIDTH: f32 = 800.0;
+/// Widest the settings get, so a switch stays near its text.
+const PAGE_WIDTH: f32 = 1060.0;
+/// Width of a pick list.
+const PICK_WIDTH: f32 = 384.0;
+/// Widest a login form gets.
+const FORM_WIDTH: f32 = 560.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
+    Overview,
     General,
-    Accounts,
-    Playback,
     Home,
+    Playback,
     Downloads,
-    About,
+    Jellyfin,
+    AniList,
+    Kura,
 }
 
-impl Tab {
-    const ALL: [Self; 6] = [
-        Self::General,
-        Self::Accounts,
-        Self::Playback,
-        Self::Home,
-        Self::Downloads,
-        Self::About,
-    ];
+/// The tabs as the panel on the left lists them.
+pub const GROUPS: [(Option<&str>, &[Tab]); 4] = [
+    (None, &[Tab::Overview]),
+    (Some("App"), &[Tab::General, Tab::Home]),
+    (Some("Watching"), &[Tab::Playback, Tab::Downloads]),
+    (Some("Accounts"), &[Tab::Jellyfin, Tab::AniList, Tab::Kura]),
+];
 
-    fn name(self) -> &'static str {
+impl Tab {
+    pub fn name(self) -> &'static str {
         match self {
+            Self::Overview => "Overview",
             Self::General => "General",
-            Self::Accounts => "Accounts",
-            Self::Playback => "Playback",
             Self::Home => "Home",
+            Self::Playback => "Playback",
             Self::Downloads => "Downloads",
-            Self::About => "About",
+            Self::Jellyfin => "Jellyfin",
+            Self::AniList => "AniList",
+            Self::Kura => "Kura",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Overview => Icon::Dashboard,
+            Self::General => Icon::Filter,
+            Self::Home => Icon::Home,
+            Self::Playback => Icon::Playback,
+            Self::Downloads => Icon::Download,
+            Self::Jellyfin => Icon::Server,
+            Self::AniList => Icon::List,
+            Self::Kura => Icon::Kura,
         }
     }
 }
@@ -83,7 +104,6 @@ impl State {
         self.tab = tab;
     }
 
-    #[cfg(test)]
     pub fn tab(&self) -> Tab {
         self.tab
     }
@@ -202,10 +222,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Tab(tab) => {
             app.settings.tab = tab;
-            app.view_changed();
+            let shown = app.show_part(Page::Settings);
             if tab == Tab::Downloads {
-                return downloads::load(app);
+                return Task::batch([shown, downloads::load(app)]);
             }
+            return shown;
         }
         Msg::Edit(edit) => {
             let saves = edit.saves();
@@ -389,48 +410,45 @@ pub fn kura_changed(app: &mut App) {
     app.kura.reset();
 }
 
-/// Head of a section: the name on the left, the connection state on the right in the
-/// cord colour.
-fn service_head<'a>(
-    name: &'a str,
-    connected: bool,
-    detail: String,
-    cord: iced::Color,
+/// Card of an account: its state at the top right.
+fn account<'a>(
+    is_connected: bool,
+    user: String,
+    content: impl Into<Element<'a, Msg>>,
 ) -> Element<'a, Msg> {
-    row![
-        text(name).size(theme::T_SECTION).font(theme::SEMIBOLD),
-        ui::tag(
-            if connected {
-                "Connected"
-            } else {
-                "Not connected"
-            },
-            if connected { cord } else { theme::TEXT_2 }
-        ),
-        ui::muted(detail),
-    ]
-    .spacing(theme::S3)
-    .align_y(Center)
-    .into()
+    let state = if is_connected {
+        ui::tag("Connected", theme::OK)
+    } else {
+        ui::tag("Not connected", theme::TEXT_2)
+    };
+    let name = if is_connected {
+        user
+    } else {
+        "Log in".to_owned()
+    };
+    ui::panel(name, None, Some(state), content)
 }
 
 /// A connected account needs no form, only what can be done with it.
-fn connected<'a>(head: Element<'a, Msg>, service: Service, log_out: Msg) -> Element<'a, Msg> {
+fn connected<'a>(service: Service, log_out: Msg) -> Element<'a, Msg> {
     let leave = if service == Service::Kura {
         "Disconnect"
     } else {
         "Log out"
     };
-    column![
-        head,
-        row![
-            ui::secondary("Change login", Msg::Change(Some(service))),
-            ui::quiet(leave, log_out),
-        ]
-        .spacing(theme::S2),
+    row![
+        ui::secondary("Change login", Msg::Change(Some(service))),
+        ui::quiet(leave, log_out),
     ]
-    .spacing(theme::S4)
+    .spacing(theme::S2)
     .into()
+}
+
+/// Keeps the fields of a login short enough to read.
+fn form<'a>(fields: iced::widget::Column<'a, Msg>) -> Element<'a, Msg> {
+    container(fields.spacing(theme::S4))
+        .max_width(FORM_WIDTH)
+        .into()
 }
 
 /// Whether the card of this account shows its form.
@@ -450,221 +468,232 @@ fn half<'a>(field: Element<'a, Msg>) -> Element<'a, Msg> {
 /// What the player does with intros, recaps and credits, one row of choices each.
 fn skipping(player: &PlayerConfig) -> Element<'_, Msg> {
     let line = |name: &'static str, kind| {
-        let choices = [
+        let options = [
             ("Off", SkipMode::Off),
             ("Show a button", SkipMode::Button),
             ("Skip automatically", SkipMode::Auto),
         ]
         .map(|(label, mode)| {
             let active = player.skip_mode(kind) == mode;
-            ui::chip(
-                label,
-                active,
-                Msg::Edit(Edit::Skip(kind, mode)),
-                theme::TEXT,
-            )
+            (label, active, Msg::Edit(Edit::Skip(kind, mode)))
         });
-        row![
-            text(name).size(theme::T_BODY).width(90),
-            row(choices).spacing(theme::S2),
-        ]
-        .align_y(Center)
-        .into()
+        ui::choices(name, options)
     };
     let content = column![
-        column([
-            line("Intro", SegmentKind::Intro),
-            line("Recap", SegmentKind::Recap),
-            line("Credits", SegmentKind::Outro),
-        ])
-        .spacing(theme::S2),
+        line("Intro", SegmentKind::Intro),
+        line("Recap", SegmentKind::Recap),
+        line("Credits", SegmentKind::Outro),
+        ui::divider(),
         ui::setting(
             "Look up missing times online",
-            None,
+            Some("Asks TheIntroDB for the series, season and episode you play."),
             player.skip_times_online,
             |v| Msg::Edit(Edit::SkipTimesOnline(v))
         ),
-        row![
-            ui::muted("Asks TheIntroDB for the series, season and episode you play."),
-            ui::quiet("theintrodb.org", Msg::OpenSkipTimes),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center),
     ]
-    .spacing(theme::S3);
-    ui::setting_group(
+    .spacing(theme::S4);
+    ui::panel(
         "Intros, recaps and credits",
         Some(
             "The times come from your Jellyfin server (10.10 or newer), where a plugin such as \
              Intro Skipper detects them.",
         ),
+        Some(ui::link("theintrodb.org", Msg::OpenSkipTimes)),
         content,
     )
 }
 
-/// Version and git commit of this build, so bug reports are unambiguous, and the update
-/// button next to them.
-fn about(app: &App) -> Element<'_, Message> {
-    let fact = |name: &'static str, value: &'static str| {
-        row![
-            ui::muted(name),
-            text(value)
-                .size(theme::T_SMALL)
-                .font(theme::MONO)
-                .color(theme::TEXT),
-        ]
-        .spacing(6)
-        .align_y(Center)
+/// A connection on the overview: who is logged in, and the way to its settings.
+fn connection<'a>(
+    tab: Tab,
+    is_connected: bool,
+    user: String,
+    cord: iced::Color,
+) -> Element<'a, Message> {
+    let (words, color) = if is_connected {
+        (user, cord)
+    } else {
+        ("Not connected".to_owned(), theme::TEXT_3)
     };
-    column![
-        row![
-            logo::mark(56.0),
-            column![
-                text("Musubi").size(theme::T_SECTION).font(theme::DISPLAY),
-                ui::muted("Watch on Jellyfin, track on AniList."),
-            ]
-            .spacing(3),
-        ]
-        .spacing(theme::S4)
-        .align_y(Center),
-        row![fact("Version", VERSION), fact("Commit", COMMIT)].spacing(theme::S5),
-        column![updates::action(&app.updates)]
-            .push(updates::hint(&app.updates))
-            .spacing(theme::S2),
-        row![
-            ui::secondary("What's new", Message::WhatsNew(whats_new::Msg::Open)),
-            ui::secondary("Run setup again", Message::Settings(Msg::RunSetup)),
-        ]
-        .spacing(theme::S2),
+    row![
+        container(ui::icon(tab.icon(), 16.0, color))
+            .center(36)
+            .style(theme::solid(theme::HOVER, theme::PILL)),
+        column![ui::field_name(tab.name()), ui::muted(words)].width(Fill),
+        ui::secondary(
+            if is_connected { "Manage" } else { "Connect" },
+            Message::Settings(Msg::Tab(tab))
+        ),
     ]
-    .spacing(theme::S5)
+    .spacing(theme::S3)
+    .align_y(Center)
     .into()
+}
+
+/// How Musubi is doing: connections, titles, downloads and the latest changes.
+fn overview(app: &App) -> Vec<Element<'_, Message>> {
+    let kinds = |kind| {
+        let rows = app.library.everything.iter();
+        rows.filter(|r| r.item.kind == kind).count().to_string()
+    };
+    let numbers = row![
+        ui::stat(Icon::Movies, "Movies", kinds(ItemKind::Movie), theme::TEXT),
+        ui::stat(Icon::Tv, "Series", kinds(ItemKind::Series), theme::TEXT),
+        ui::stat(
+            Icon::Download,
+            "Downloaded",
+            downloads::used(app).map_or_else(|| "–".to_owned(), format_size),
+            theme::TEXT
+        ),
+    ]
+    .spacing(theme::S4);
+    let auth = &app.auth;
+    let kura = auth.kura.as_ref();
+    let connections = ui::panel(
+        "Connections",
+        None,
+        None,
+        column![
+            connection(
+                Tab::Jellyfin,
+                auth.jellyfin_user.is_some(),
+                setup::jellyfin_status(auth),
+                theme::WATCH
+            ),
+            connection(
+                Tab::AniList,
+                auth.anilist_logged_in,
+                setup::anilist_status(auth),
+                theme::TRACK
+            ),
+            connection(
+                Tab::Kura,
+                kura.is_some(),
+                kura.map_or_else(String::new, |account| account.name.clone()),
+                theme::KURA
+            ),
+        ]
+        .spacing(theme::S3),
+    );
+    let left = column![connections, downloads::storage_card(app)].spacing(theme::S4);
+    let mut parts: Vec<Element<'_, Message>> = Vec::new();
+    parts.extend(updates::hint(&app.updates));
+    parts.extend(downloads::running(app));
+    parts.push(numbers.into());
+    parts.push(ui::pair(app.is_wide(), left, sync::recent(app)));
+    parts
 }
 
 fn jellyfin(app: &App) -> Element<'_, Msg> {
     let s = &app.settings;
     let edit = |wrap: fn(String) -> Edit| move |v: String| Msg::Edit(wrap(v));
     let is_connected = app.auth.jellyfin_user.is_some();
-    let head = service_head(
-        "Jellyfin",
-        is_connected,
-        setup::jellyfin_status(&app.auth),
-        theme::WATCH,
-    );
-    if !shows_form(s, Service::Jellyfin, is_connected) {
-        return connected(head, Service::Jellyfin, Msg::LogoutJellyfin);
-    }
-    column![
-        head,
-        ui::field("Server URL", &s.url, edit(Edit::Url)),
-        row![
-            half(ui::field("Username", &s.user, edit(Edit::User))),
-            half(ui::secret_field(
-                "Password (never stored)",
-                &s.password,
-                edit(Edit::Password),
-                Some(Msg::LoginJellyfin)
-            )),
-        ]
-        .spacing(theme::S3),
-        ui::secret_field(
-            "Or an API key instead of the password",
-            &s.api_key,
-            edit(Edit::ApiKey),
-            None
-        ),
-        row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin),]
-            .push(keep(is_connected))
-            .spacing(theme::S2)
-            .align_y(Center),
-        quick_connect::view(&s.quick).map(Msg::Quick),
-    ]
-    .spacing(theme::S3)
-    .into()
+    let content = if shows_form(s, Service::Jellyfin, is_connected) {
+        form(column![
+            ui::field("Server URL", &s.url, edit(Edit::Url)),
+            row![
+                half(ui::field("Username", &s.user, edit(Edit::User))),
+                half(ui::secret_field(
+                    "Password (never stored)",
+                    &s.password,
+                    edit(Edit::Password),
+                    Some(Msg::LoginJellyfin)
+                )),
+            ]
+            .spacing(theme::S3),
+            ui::secret_field(
+                "Or an API key instead of the password",
+                &s.api_key,
+                edit(Edit::ApiKey),
+                None
+            ),
+            row![ui::primary("Log in to Jellyfin", Msg::LoginJellyfin)]
+                .push(keep(is_connected))
+                .spacing(theme::S2)
+                .align_y(Center),
+            quick_connect::view(&s.quick).map(Msg::Quick),
+        ])
+    } else {
+        connected(Service::Jellyfin, Msg::LogoutJellyfin)
+    };
+    account(is_connected, setup::jellyfin_status(&app.auth), content)
 }
 
 fn anilist(app: &App) -> Element<'_, Msg> {
     let is_connected = app.auth.anilist_logged_in;
-    let head = service_head(
-        "AniList",
-        is_connected,
-        setup::anilist_status(&app.auth),
-        theme::TRACK,
-    );
-    if !shows_form(&app.settings, Service::AniList, is_connected) {
-        return connected(head, Service::AniList, Msg::LogoutAniList);
-    }
-    column![
-        head,
-        anilist_login::view(&app.settings.anilist, app.auth.anilist_logged_in).map(Msg::AniList),
-    ]
-    .push(keep(is_connected))
-    .spacing(theme::S3)
-    .into()
+    let content = if shows_form(&app.settings, Service::AniList, is_connected) {
+        form(
+            column![anilist_login::view(&app.settings.anilist, is_connected).map(Msg::AniList)]
+                .push(keep(is_connected)),
+        )
+    } else {
+        connected(Service::AniList, Msg::LogoutAniList)
+    };
+    account(is_connected, setup::anilist_status(&app.auth), content)
 }
 
 fn kura(app: &App) -> Element<'_, Msg> {
     let s = &app.settings;
-    let account = app.auth.kura.as_ref();
-    let status = account.map_or_else(String::new, |account| account.name.clone());
-    let key_label = if account.is_some() {
-        "Kura API key (saved; enter another to replace it)"
+    let user = app.auth.kura.as_ref();
+    let is_connected = user.is_some();
+    let content = if shows_form(s, Service::Kura, is_connected) {
+        let key_label = if is_connected {
+            "API key (saved; enter another to replace it)"
+        } else {
+            "API key"
+        };
+        let action = if s.kura_busy {
+            ui::muted("Checking the key…")
+        } else {
+            ui::primary("Connect to Kura", Msg::ConnectKura)
+        };
+        form(column![
+            ui::muted(
+                "Adds an area with Discover, Calendar and Requests. Create the key in Kura \
+                 under Settings → User → API keys."
+            ),
+            ui::field("Address", &s.kura_url, |v| Msg::Edit(Edit::KuraUrl(v))),
+            ui::secret_field(
+                key_label,
+                &s.kura_key,
+                |v| Msg::Edit(Edit::KuraKey(v)),
+                Some(Msg::ConnectKura)
+            ),
+            row![action]
+                .push(keep(is_connected))
+                .spacing(theme::S2)
+                .align_y(Center),
+        ])
     } else {
-        "Kura API key"
+        connected(Service::Kura, Msg::DisconnectKura)
     };
-    let action = if s.kura_busy {
-        ui::muted("Checking the key…")
-    } else {
-        ui::primary("Connect to Kura", Msg::ConnectKura)
-    };
-    let head = service_head("Kura", account.is_some(), status, theme::KURA);
-    if !shows_form(s, Service::Kura, account.is_some()) {
-        return connected(head, Service::Kura, Msg::DisconnectKura);
-    }
-    column![
-        head,
-        ui::muted(
-            "Adds an area with Discover, Calendar and Requests. Create the key in Kura under \
-             Settings → User → API keys."
-        ),
-        ui::field("Kura address", &s.kura_url, |v| Msg::Edit(Edit::KuraUrl(v))),
-        ui::secret_field(
-            key_label,
-            &s.kura_key,
-            |v| Msg::Edit(Edit::KuraKey(v)),
-            Some(Msg::ConnectKura)
-        ),
-        row![action]
-            .push(keep(account.is_some()))
-            .spacing(theme::S2)
-            .align_y(Center),
-    ]
-    .spacing(theme::S3)
-    .into()
+    account(
+        is_connected,
+        user.map_or_else(String::new, |account| account.name.clone()),
+        content,
+    )
 }
 
-fn sync(s: &State) -> Element<'_, Msg> {
+fn sync_group(s: &State) -> Element<'_, Msg> {
     ui::setting_group(
-        "Sync",
+        "Progress",
         Some("What happens on AniList while you watch."),
-        column![
+        ui::setting_list(vec![
             ui::setting(
                 "Update AniList automatically while watching",
                 None,
                 s.auto_sync,
-                |v| Msg::Edit(Edit::AutoSync(v))
+                |v| Msg::Edit(Edit::AutoSync(v)),
             ),
             ui::setting(
                 "Ask for a score when I finish a title",
                 None,
                 s.ask_for_score,
-                |v| Msg::Edit(Edit::AskForScore(v))
+                |v| Msg::Edit(Edit::AskForScore(v)),
             ),
             column![
                 row![
-                    text("Count an episode as watched at")
-                        .size(theme::T_BODY)
-                        .width(Fill),
+                    container(ui::field_name("Count an episode as watched at")).width(Fill),
                     text(format!("{:.0}%", s.threshold))
                         .size(theme::T_BODY)
                         .font(theme::SEMIBOLD)
@@ -675,9 +704,9 @@ fn sync(s: &State) -> Element<'_, Msg> {
                     .on_release(Msg::Save)
                     .style(theme::form_slider),
             ]
-            .spacing(theme::S2),
-        ]
-        .spacing(theme::S4),
+            .spacing(theme::S3)
+            .into(),
+        ]),
     )
 }
 
@@ -685,13 +714,12 @@ fn player(s: &State) -> Element<'_, Msg> {
     ui::setting_group(
         "Player",
         None,
-        column![ui::setting(
+        ui::setting(
             "Play the next episode automatically",
             None,
             s.player.autoplay_next,
-            |v| Msg::Edit(Edit::Autoplay(v))
-        ),]
-        .spacing(theme::S4),
+            |v| Msg::Edit(Edit::Autoplay(v)),
+        ),
     )
 }
 
@@ -699,21 +727,20 @@ fn notifications(s: &State) -> Element<'_, Msg> {
     ui::setting_group(
         "Notifications",
         None,
-        column![
+        ui::setting_list(vec![
             ui::setting(
                 "When an episode I am waiting for has aired",
                 None,
                 s.notify,
-                |v| Msg::Edit(Edit::Notify(v))
+                |v| Msg::Edit(Edit::Notify(v)),
             ),
             ui::setting(
                 "When it is on my Jellyfin server",
                 None,
                 s.notify_on_server,
-                |v| Msg::Edit(Edit::NotifyOnServer(v))
+                |v| Msg::Edit(Edit::NotifyOnServer(v)),
             ),
-        ]
-        .spacing(theme::S4),
+        ]),
     )
 }
 
@@ -721,24 +748,23 @@ fn background(s: &State) -> Element<'_, Msg> {
     ui::setting_group(
         "Background",
         None,
-        column![
+        ui::setting_list(vec![
             ui::setting(
                 "Keep running when I close the window",
                 Some(
                     "New episodes are announced and downloads go on. The tray icon brings the \
-                 window back; without a tray, closing the window ends Musubi."
+                 window back; without a tray, closing the window ends Musubi.",
                 ),
                 s.keep_running,
-                |v| Msg::Edit(Edit::KeepRunning(v))
+                |v| Msg::Edit(Edit::KeepRunning(v)),
             ),
             ui::setting(
                 "Start with the computer, in the tray",
                 None,
                 s.autostart,
-                |v| Msg::Edit(Edit::Autostart(v))
+                |v| Msg::Edit(Edit::Autostart(v)),
             ),
-        ]
-        .spacing(theme::S4),
+        ]),
     )
 }
 
@@ -775,7 +801,8 @@ fn banner(app: &App) -> Element<'_, Msg> {
         "Banner",
         Some("The large picture on Home shows random titles from your server."),
         column![
-            column![ui::label("Titles from"), source].spacing(6),
+            column![ui::field_name("Titles from"), source.width(PICK_WIDTH)].spacing(theme::S2),
+            ui::divider(),
             ui::setting(
                 "Play trailers in the banner",
                 Some("Silently, and only where your server has a trailer file."),
@@ -802,40 +829,58 @@ fn motion_group(s: &State) -> Element<'_, Msg> {
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let s = &app.settings;
-    let tabs = ui::tabs(Tab::ALL.map(|tab| (tab.name().to_owned(), tab == s.tab, Msg::Tab(tab))));
-    let groups: Vec<Element<'_, Message>> = match s.tab {
+    let (hint, actions) = if s.tab == Tab::Overview {
+        let actions = vec![
+            updates::action(&app.updates),
+            ui::tool(
+                Icon::Star,
+                "What's new",
+                Some(Message::WhatsNew(whats_new::Msg::Open)),
+                theme::secondary,
+                theme::TEXT,
+            ),
+            ui::tool(
+                Icon::Sync,
+                "Run setup again",
+                Some(Message::Settings(Msg::RunSetup)),
+                theme::secondary,
+                theme::TEXT,
+            ),
+        ];
+        // The commit makes a bug report unambiguous.
+        (
+            Some(format!("Version {VERSION}   Commit {COMMIT}")),
+            actions,
+        )
+    } else {
+        (None, Vec::new())
+    };
+    let parts: Vec<Element<'_, Message>> = match s.tab {
+        Tab::Overview => overview(app),
         Tab::General => [motion_group(s), notifications(s), background(s)]
-            .map(|group| group.map(Message::Settings))
-            .into(),
-        Tab::Accounts => [jellyfin(app), anilist(app), kura(app)]
-            .map(|group| group.map(Message::Settings))
-            .into(),
-        Tab::Playback => [player(s), skipping(&s.player), sync(s)]
-            .map(|group| group.map(Message::Settings))
+            .map(|part| part.map(Message::Settings))
             .into(),
         Tab::Home => vec![banner(app).map(Message::Settings)],
+        Tab::Playback => [player(s), skipping(&s.player)]
+            .map(|part| part.map(Message::Settings))
+            .into(),
         Tab::Downloads => vec![downloads::view(app)],
-        Tab::About => vec![about(app)],
+        Tab::Jellyfin => vec![jellyfin(app).map(Message::Settings)],
+        Tab::AniList => [anilist(app), sync_group(s)]
+            .map(|part| part.map(Message::Settings))
+            .into(),
+        Tab::Kura => vec![kura(app).map(Message::Settings)],
     };
-    let groups = groups
+    let parts = parts
         .into_iter()
         .enumerate()
-        .map(|(index, group)| motion::rise(group, index * 2));
-    column![
-        tabs.map(Message::Settings),
+        .map(|(index, part)| motion::rise(part, index * 2));
+    ui::beside_panel(
         container(
-            column![ui::page_title(s.tab.name())]
-                .extend(groups)
-                .spacing(theme::S6)
+            column![ui::page_header(s.tab.name(), hint, actions)]
+                .extend(parts)
+                .spacing(theme::S4),
         )
         .max_width(PAGE_WIDTH),
-    ]
-    .spacing(theme::S5)
-    .padding(iced::Padding {
-        top: 0.0,
-        right: ui::PAGE_PADDING,
-        bottom: theme::S7,
-        left: ui::PAGE_PADDING,
-    })
-    .into()
+    )
 }

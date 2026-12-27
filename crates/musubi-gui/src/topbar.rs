@@ -11,7 +11,7 @@ use crate::app::{App, COMMIT, Message, Page, VERSION};
 use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::motion::{self, Glass};
-use crate::{home, library, theme, ui, whats_new};
+use crate::{home, library, settings, theme, ui, whats_new};
 
 /// Room a page leaves at the top, so its content starts below the bar.
 pub const HEIGHT: f32 = 80.0;
@@ -37,6 +37,8 @@ const MOVED_SHARP: f32 = 0.86;
 struct Area {
     name: &'static str,
     icon: Icon,
+    /// Its pages are listed in a panel on the left instead of as tabs.
+    panel: bool,
     pages: &'static [(Page, &'static str, Icon)],
 }
 
@@ -44,22 +46,26 @@ const AREAS: [Area; 5] = [
     Area {
         name: "Home",
         icon: Icon::Home,
+        panel: false,
         pages: &[(Page::Home, "Home", Icon::Home)],
     },
     Area {
         name: "Library",
         icon: Icon::Library,
+        panel: false,
         // Its tabs are the libraries themselves, see `library::view`.
         pages: &[(Page::Library, "Library", Icon::Library)],
     },
     Area {
         name: "Search",
         icon: Icon::Search,
+        panel: false,
         pages: &[(Page::Search, "Search", Icon::Search)],
     },
     Area {
         name: "AniList",
         icon: Icon::List,
+        panel: true,
         pages: &[
             (Page::AniList, "Lists", Icon::List),
             (Page::Profile, "Profile", Icon::Profile),
@@ -70,6 +76,7 @@ const AREAS: [Area; 5] = [
     Area {
         name: "Kura",
         icon: Icon::Kura,
+        panel: false,
         pages: &[
             (Page::KuraDiscover, "Discover", Icon::Sparkles),
             (Page::KuraCalendar, "Calendar", Icon::Calendar),
@@ -88,9 +95,10 @@ impl Area {
     }
 }
 
-/// The tabs for the pages of the current area, if it has more than one.
+/// The tabs for the pages of the current area, if it has more than one and no panel on the
+/// left that lists them (`sidebar`).
 pub fn tabs(app: &App) -> Option<Element<'_, Message>> {
-    let area = Area::of(app.page).filter(|area| area.pages.len() > 1)?;
+    let area = Area::of(app.page).filter(|area| area.pages.len() > 1 && !area.panel)?;
     let items = area.pages.iter().map(|(page, name, icon)| {
         (
             *icon,
@@ -314,7 +322,7 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
             Icon::Download,
             theme::INFO,
             format!("Update to {version}"),
-            Message::Navigate(Page::Settings),
+            Message::Settings(settings::Msg::Tab(settings::Tab::Overview)),
         )
     });
     let matching = app.mapping.progress().map(|(done, total)| {

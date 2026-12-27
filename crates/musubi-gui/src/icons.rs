@@ -97,6 +97,13 @@ icons! {
     SortAdded "calendar-plus",
     Sparkles "sparkles",
     Disk "hard-drive",
+    Dashboard "layout-dashboard",
+    Tv "tv",
+    Book "book-open",
+    Playback "circle-play",
+    Activity "activity",
+    Server "server",
+    Trend "trending-up",
 }
 
 /// A Lucide file in white.

@@ -70,6 +70,10 @@ pub const S7: f32 = 48.0;
 pub const R_COVER: f32 = 8.0;
 /// Buttons, inputs, rows, cards.
 pub const RADIUS: f32 = 8.0;
+/// Cards and the panel on the left, as round as in Pelagica's dashboard.
+pub const R_CARD: f32 = 18.0;
+/// Large choices inside a card.
+pub const R_CHOICE: f32 = 13.0;
 /// Dialogs and other panels that float above the page.
 pub const R_PANEL: f32 = 10.0;
 pub const PILL: f32 = 999.0;
@@ -81,11 +85,15 @@ pub const T_SMALL: f32 = 13.0;
 pub const T_BODY: f32 = 14.0;
 /// Titles of the large cards on Home.
 pub const T_CARD: f32 = 14.0;
+/// Name of a card.
+pub const T_PANEL: f32 = 16.0;
 pub const T_TITLE: f32 = 18.0;
 pub const T_SECTION: f32 = 20.0;
 pub const T_PAGE: f32 = 24.0;
 /// Name of a shelf on Home.
 pub const T_SHELF: f32 = 24.0;
+/// The number on a key figure.
+pub const T_NUMBER: f32 = 30.0;
 /// Title on the Home hero.
 pub const T_HERO: f32 = 36.0;
 

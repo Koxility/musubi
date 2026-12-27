@@ -1095,7 +1095,7 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
         let lines: Vec<Element<'a, Msg>> =
             rows.iter().map(|r| list_row(app, r, view.size)).collect();
         return container(ui::divided(lines))
-            .padding(theme::S1)
+            .padding(theme::S2)
             .width(Fill)
             .style(theme::surface)
             .into();

@@ -24,7 +24,7 @@ cargo build --release --locked -p musubi && packaging/install.sh
 
 For a quick binary-only install into `~/.cargo/bin`, `cargo install --locked --path crates/musubi` works too. The launcher entry then has to be added by hand from `packaging/musubi.desktop` and `packaging/musubi.svg`, and starts `musubi` from your `PATH`.
 
-The account menu and the bottom of the Settings page show the version and git commit of the running build, e.g. `v0.1.0 · 218b921`. `crates/musubi-gui/build.rs` embeds the commit. If the commit doesn't match your checkout, your launcher starts an older binary.
+The account menu and the overview of the settings show the version and git commit of the running build, e.g. `v0.1.0 · 218b921`. `crates/musubi-gui/build.rs` embeds the commit. If the commit doesn't match your checkout, your launcher starts an older binary.
 
 ## Checks
 

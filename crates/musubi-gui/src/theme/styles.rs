@@ -44,12 +44,43 @@ fn floating() -> Shadow {
 
 // Surfaces ------------------------------------------------------------------------------
 
-/// Quiet surface for groups of rows.
+/// Card for what belongs together: no fill of its own, only a hairline around it.
 pub fn surface(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SURFACE.into()),
-        border: outlined(LINE, RADIUS),
+        background: Some(BG.into()),
+        border: outlined(LINE, R_CARD),
         ..container::Style::default()
+    }
+}
+
+/// The panel with the pages of an area.
+pub fn side_panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG.into()),
+        border: outlined(LINE, R_CARD + S2),
+        ..container::Style::default()
+    }
+}
+
+/// Entry of that panel. The mark behind the active one is drawn by the panel.
+pub fn side_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(Color::TRANSPARENT, TEXT, rounded(R_CARD)),
+        (_, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.05), TEXT, rounded(R_CARD))
+        }
+        _ => flat(Color::TRANSPARENT, TEXT_2, rounded(R_CARD)),
+    }
+}
+
+/// One of a few large choices side by side.
+pub fn choice(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(HOVER, TEXT, outlined(TEXT, R_CHOICE)),
+        (_, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.05), TEXT, outlined(LINE, R_CHOICE))
+        }
+        _ => flat(Color::TRANSPARENT, TEXT, outlined(LINE, R_CHOICE)),
     }
 }
 
@@ -425,6 +456,15 @@ pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Text that leads somewhere.
+pub fn link(_: &Theme, status: button::Status) -> button::Style {
+    let color = match status {
+        button::Status::Hovered | button::Status::Pressed => TEXT,
+        _ => TEXT_2,
+    };
+    flat(Color::TRANSPARENT, color, rounded(0.0))
+}
+
 /// Unobtrusive action without a surface.
 pub fn quiet(_: &Theme, status: button::Status) -> button::Style {
     match status {
@@ -698,8 +738,8 @@ pub fn toggle(_: &Theme, status: toggler::Status) -> toggler::Style {
         toggler::Status::Disabled { is_toggled } => (is_toggled, false),
     };
     let background = match (on, hovered) {
-        (true, false) => TEXT,
-        (true, true) => mix(TEXT, BG, 0.14),
+        (true, false) => PRIMARY,
+        (true, true) => mix(PRIMARY, BG, 0.14),
         (false, false) => mix(HOVER, TEXT, 0.06),
         (false, true) => mix(HOVER, TEXT, 0.16),
     };
@@ -707,7 +747,7 @@ pub fn toggle(_: &Theme, status: toggler::Status) -> toggler::Style {
         background: background.into(),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
-        foreground: if on { BG } else { TEXT_2 }.into(),
+        foreground: if on { BG } else { TEXT }.into(),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(TEXT),

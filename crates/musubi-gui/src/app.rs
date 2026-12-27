@@ -17,7 +17,7 @@ use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
     anilist, downloads, finished, hero, home, kura, library, mapping, motion, profile, search,
-    settings, setup, sync, theme, topbar, updates, video, whats_new, window,
+    settings, setup, sidebar, sync, theme, topbar, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -586,6 +586,22 @@ impl App {
         self.scroll.get(id).map_or(0.0, |offset| offset.y)
     }
 
+    /// Whether a page next to the panel on the left has room for two cards side by side.
+    pub fn is_wide(&self) -> bool {
+        self.size.width >= 1200.0
+    }
+
+    /// Opens a page of the current area without loading it anew; from elsewhere it is a
+    /// change of the page.
+    pub fn show_part(&mut self, page: Page) -> Task<Message> {
+        if self.page == page && !self.shows_detail() {
+            self.view_changed();
+            Task::none()
+        } else {
+            self.navigate(page)
+        }
+    }
+
     /// Whether the visible view has been there long enough for all its parts to have come in.
     pub fn settled(&self) -> bool {
         self.view_changed_at.elapsed() > Duration::from_millis(1500)
@@ -719,14 +735,18 @@ impl App {
             column![content].width(Fill).height(Fill).into()
         };
         let veil = 1.0 - theme::fade_in(self.frame.saturating_duration_since(self.view_changed_at));
-        stack![
+        let page = stack![
             container(content).width(Fill).height(Fill),
             container(Space::new())
                 .width(Fill)
                 .height(Fill)
                 .style(theme::veil(veil))
-        ]
-        .into()
+        ];
+        // The panel on the left stays while its pages change, so its mark can glide.
+        match sidebar::view(self).filter(|_| !self.shows_detail()) {
+            Some(panel) => row![panel, page].into(),
+            None => page.into(),
+        }
     }
 
     /// Whether the visible page has a picture at its top edge.
@@ -734,7 +754,6 @@ impl App {
         self.shows_detail()
             || match self.page {
                 Page::Home => home::banner_picture(self).is_some(),
-                Page::Profile => profile::has_banner(self),
                 _ => false,
             }
     }
@@ -746,11 +765,8 @@ impl App {
             return library::detail_view(self);
         }
         let content = self.page_content();
-        let own = (self.page == Page::AniList)
-            .then(|| anilist::tabs(self))
-            .flatten();
         let tabs = topbar::tabs(self).map(|tabs| {
-            container(row![tabs, ui::spacer()].push(own))
+            container(row![tabs, ui::spacer()])
                 .padding([0.0, ui::PAGE_PADDING])
                 .width(Fill)
         });
@@ -882,6 +898,11 @@ pub mod tests {
     use musubi_core::domain::{ItemKind, LibraryItem};
     use musubi_core::{CoreOptions, Paths};
 
+    /// Any scroll area, to find those of a page by their tag.
+    fn any_scroll() -> Element<'static, Message> {
+        iced::widget::scrollable(text("")).into()
+    }
+
     async fn app(dir: &std::path::Path) -> App {
         let core = Core::open(Paths::under(dir).unwrap(), CoreOptions::default())
             .await
@@ -970,7 +991,7 @@ pub mod tests {
             std::iter::once((depth, tree.tag)).chain(below).collect()
         }
         let scroll_depth = |app: &App| {
-            let scrollable = Tree::new(ui::scroll::<Message>(text("")));
+            let scrollable = Tree::new(any_scroll());
             tags(&Tree::new(app.page_view()), 0)
                 .into_iter()
                 .find(|(_, tag)| *tag == scrollable.tag)
@@ -1038,7 +1059,7 @@ pub mod tests {
         // Every widget that gets replaced loses its tag's state, so marking the page's
         // scroll area shows whether it survives.
         fn first_scroll(tree: &mut Tree) -> Option<&mut Tree> {
-            if tree.tag == Tree::new(ui::scroll::<Message>(text(""))).tag {
+            if tree.tag == Tree::new(any_scroll()).tag {
                 return Some(tree);
             }
             tree.children.iter_mut().find_map(first_scroll)
@@ -1148,12 +1169,28 @@ pub mod tests {
             Page::Library,
             "the mark glides over from there"
         );
-        assert!(topbar::tabs(&app).is_some());
+        assert!(sidebar::view(&app).is_some());
+        assert!(topbar::tabs(&app).is_none(), "the panel has its pages");
         let _ = app.update(Message::Navigate(Page::Library));
         assert!(topbar::tabs(&app).is_none(), "it brings its own tabs");
+        assert!(sidebar::view(&app).is_none());
 
         let _ = downloads::show(&mut app);
         assert_eq!(app.settings.tab(), settings::Tab::Downloads);
+    }
+
+    #[tokio::test]
+    async fn the_panel_opens_a_list_from_any_page_of_its_area() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        let _ = app.update(Message::Navigate(Page::Sync));
+        let _ = app.update(Message::AniList(anilist::Msg::Tab(anilist::Tab::Manga)));
+        assert_eq!(app.page, Page::AniList);
+        assert_eq!(app.anilist.tab(), anilist::Tab::Manga);
+
+        let epoch = app.view_epoch;
+        let _ = app.update(Message::AniList(anilist::Msg::Tab(anilist::Tab::Anime)));
+        assert_ne!(app.view_epoch, epoch, "the next list starts at the top");
     }
 
     #[tokio::test]

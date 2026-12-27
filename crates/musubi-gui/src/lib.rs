@@ -22,6 +22,7 @@ mod quick_connect;
 mod search;
 mod settings;
 mod setup;
+mod sidebar;
 mod sync;
 mod theme;
 mod topbar;

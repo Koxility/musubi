@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, container, pick_list, row, text};
+use iced::widget::{column, pick_list, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::DownloadStorage;
 use musubi_core::domain::{Download, DownloadState, format_size};
@@ -218,14 +218,6 @@ fn file_label(download: &Download) -> String {
     }
 }
 
-fn group<'a>(rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(ui::divided(rows))
-        .padding([theme::S1, theme::S3])
-        .width(Fill)
-        .style(theme::surface)
-        .into()
-}
-
 /// Finished files, one block per series or movie.
 fn downloaded_view(app: &App) -> Element<'_, Msg> {
     let done: Vec<&Download> = app
@@ -309,9 +301,9 @@ fn downloaded_view(app: &App) -> Element<'_, Msg> {
         if first.season.is_some() {
             rows.extend(files.into_iter().map(file_row));
         }
-        group(rows)
+        ui::divided(rows).into()
     });
-    column(blocks).spacing(theme::S3).into()
+    ui::divided(blocks.collect()).into()
 }
 
 fn play_button(download: &Download) -> Element<'_, Msg> {
@@ -462,7 +454,27 @@ fn queue_view(app: &App) -> Element<'_, Msg> {
         .filter(|d| d.state != DownloadState::Done)
         .map(|d| queue_row(d, app.now))
         .collect();
-    group(rows)
+    ui::divided(rows).into()
+}
+
+/// How much room there is.
+fn numbers(storage: &DownloadStorage) -> Element<'_, Msg> {
+    let free = storage
+        .free
+        .map_or_else(|| "Unknown".to_owned(), format_size);
+    let limit = storage.limit.map_or_else(|| "None".to_owned(), format_size);
+    row![
+        ui::stat(
+            Icon::Download,
+            "Used by downloads",
+            format_size(storage.used),
+            theme::TEXT
+        ),
+        ui::stat(Icon::Disk, "Free on the drive", free, theme::TEXT),
+        ui::stat(Icon::Folder, "Limit", limit, theme::TEXT),
+    ]
+    .spacing(theme::S4)
+    .into()
 }
 
 fn storage(app: &App) -> Element<'_, Msg> {
@@ -487,40 +499,23 @@ fn storage(app: &App) -> Element<'_, Msg> {
     if custom {
         folder_actions = folder_actions.push(ui::quiet("Use default", Msg::DefaultFolder));
     }
-    let folder = ui::card(
-        column![
-            row![
-                ui::icon(Icon::Folder, 18.0, theme::TEXT_2),
-                text(storage.folder.display().to_string())
-                    .size(theme::T_BODY)
-                    .font(theme::MONO)
-                    .width(Fill),
-                folder_actions,
-            ]
-            .spacing(theme::S3)
-            .align_y(Center),
-        ]
-        .spacing(theme::S2),
-    );
+    let folder = row![
+        text(storage.folder.display().to_string())
+            .size(theme::T_SMALL)
+            .font(theme::MONO)
+            .color(theme::TEXT_2)
+            .width(Fill),
+        folder_actions,
+    ]
+    .spacing(theme::S3)
+    .align_y(Center);
 
-    let free = storage
-        .free
-        .map_or_else(|| "Unknown".to_owned(), format_size);
-    let limit = storage.limit.map_or_else(|| "None".to_owned(), format_size);
     let mut options: Vec<LimitOption> = LIMITS.into_iter().map(LimitOption).collect();
     // A limit set by hand in the config stays selectable.
     if !LIMITS.contains(&storage.limit) {
         options.push(LimitOption(storage.limit));
     }
-    let mut space = column![
-        row![
-            ui::stat(format_size(storage.used), "Used by downloads", theme::TEXT),
-            ui::stat(free, "Free on the drive", theme::TEXT),
-            ui::stat(limit, "Download limit", theme::TEXT),
-        ]
-        .spacing(theme::S3),
-    ]
-    .spacing(theme::S3);
+    let mut space = column![].spacing(theme::S3);
     if let Some(limit) = storage.limit.filter(|l| *l > 0) {
         space = space.push(ui::bar(
             storage.used as f32 / limit as f32,
@@ -530,7 +525,6 @@ fn storage(app: &App) -> Element<'_, Msg> {
     }
     space = space.push(
         row![
-            ui::muted("Limit"),
             pick_list(options, Some(LimitOption(storage.limit)), Msg::Limit)
                 .text_size(theme::T_SMALL)
                 .padding([7, 12])
@@ -551,14 +545,18 @@ fn storage(app: &App) -> Element<'_, Msg> {
             Some("New downloads go here. Files you already downloaded stay where they are."),
             folder,
         ),
-        ui::setting_group("Space", None, space),
         ui::setting_group(
+            "Limit",
+            Some("Downloads stop before they take more room than this."),
+            space
+        ),
+        ui::action_panel(
             "Clean up",
-            Some("Deletes the downloaded files Jellyfin has marked as watched."),
+            "Deletes the downloaded files Jellyfin has marked as watched.",
             ui::secondary("Remove watched", Msg::RemoveWatched),
         ),
     ]
-    .spacing(theme::S6)
+    .spacing(theme::S4)
     .into()
 }
 
@@ -578,14 +576,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let all = all.map(|(glyph, label, message)| {
             ui::tool(glyph, label, Some(message), theme::secondary, theme::TEXT)
         });
-        ui::setting_group(
-            "Queue",
-            None,
-            column![].push(all).push(queue_view(app)).spacing(theme::S3),
-        )
+        ui::panel("Queue", None, all, queue_view(app))
     });
     Element::from(
         column![]
+            .push(app.downloads.storage.as_ref().map(numbers))
             .push(queue)
             .push(ui::setting_group(
                 "On this computer",
@@ -593,7 +588,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 downloaded_view(app),
             ))
             .push(storage(app))
-            .spacing(theme::S6),
+            .spacing(theme::S4),
     )
     .map(Message::Downloads)
 }
@@ -606,6 +601,69 @@ pub fn titles(app: &App) -> std::collections::HashSet<&str> {
         .filter(|d| d.state == DownloadState::Done)
         .map(|d| d.title_id.as_str())
         .collect()
+}
+
+/// The downloads on their way, for the overview of the settings.
+pub fn running(app: &App) -> Option<Element<'_, Message>> {
+    let rows: Vec<Element<'_, Msg>> = app
+        .downloads
+        .downloads
+        .iter()
+        .filter(|d| d.state != DownloadState::Done)
+        .take(3)
+        .map(|d| queue_row(d, app.now))
+        .collect();
+    (!rows.is_empty()).then(|| {
+        ui::panel(
+            "Downloads",
+            None,
+            Some(ui::view_all(Message::Settings(settings::Msg::Tab(
+                settings::Tab::Downloads,
+            )))),
+            Element::from(ui::divided(rows)).map(Message::Downloads),
+        )
+    })
+}
+
+/// Where the downloads go and how full it is.
+pub fn storage_card(app: &App) -> Element<'_, Message> {
+    let content: Element<'_, Message> = match &app.downloads.storage {
+        None => ui::muted("Reading the folder…"),
+        Some(storage) => {
+            let free = storage
+                .free
+                .map(|free| ui::muted(format!("{} free", format_size(free))));
+            let share = storage.free.map(|free| {
+                let used = storage.used as f64;
+                ui::bar(
+                    (used / (used + free as f64).max(1.0)) as f32,
+                    theme::PRIMARY,
+                    6.0,
+                )
+            });
+            column![
+                ui::field_name("Downloads"),
+                row![
+                    text(storage.folder.display().to_string())
+                        .size(theme::T_LABEL)
+                        .font(theme::MONO)
+                        .color(theme::TEXT_2)
+                        .width(Fill),
+                ]
+                .push(free)
+                .spacing(theme::S3),
+            ]
+            .push(share)
+            .spacing(6)
+            .into()
+        }
+    };
+    ui::panel("Storage", None, None, content)
+}
+
+/// Bytes on this computer.
+pub fn used(app: &App) -> Option<u64> {
+    app.downloads.storage.as_ref().map(|storage| storage.used)
 }
 
 /// How many downloads are still to come.
