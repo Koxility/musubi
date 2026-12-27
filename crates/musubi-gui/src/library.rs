@@ -17,15 +17,6 @@ use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{anilist, downloads, hero, mapping, motion, search, theme, topbar, ui};
 
-/// Poster of a grid card for each size preset.
-fn card_size(size: ViewSize) -> (f32, f32) {
-    match size {
-        ViewSize::Small => (150.0, 225.0),
-        ViewSize::Medium => (204.0, 306.0),
-        ViewSize::Large => (264.0, 396.0),
-    }
-}
-
 /// Poster at the start of a list row for each size preset.
 fn thumb_size(size: ViewSize) -> (f32, f32) {
     match size {
@@ -34,11 +25,8 @@ fn thumb_size(size: ViewSize) -> (f32, f32) {
         ViewSize::Large => (92.0, 138.0),
     }
 }
-const GAP: f32 = 20.0;
 pub const BACKDROP_HEIGHT: f32 = 620.0;
 const POSTER: (f32, f32) = (240.0, 360.0);
-/// Narrowest picture of an episode; the columns share what is left.
-const EPISODE_MIN: f32 = 270.0;
 const ALL_LIBRARIES: &str = "All libraries";
 const ALL_GENRES: &str = "All genres";
 const ALL_YEARS: &str = "All years";
@@ -1187,24 +1175,23 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
             .style(theme::surface)
             .into();
     }
-    cards(app, rows)
+    cards(app, rows, view.size)
 }
 
-/// How many cards share a line of the page.
+/// How many cards of the usual size share a line of the page.
 pub fn per_line(app: &App) -> usize {
     let line = app.size.width - 2.0 * ui::PAGE_PADDING;
-    ui::fit(line, card_size(app.library.view.size).0, 0.0, GAP).0
+    ui::fit(line, ui::COVER, ui::GAP).0
 }
 
 /// Titles as cards that share the whole width of the page.
-pub fn cards<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
-    let view = app.library.view;
+pub fn cards<'a>(app: &'a App, rows: Vec<&'a LibraryRow>, size: ViewSize) -> Element<'a, Msg> {
     let local = downloads::titles(app);
     // The covers grow into what is left of the line, so the grid reaches both edges.
     let line = app.size.width - 2.0 * ui::PAGE_PADDING;
-    let (columns, width) = ui::fit(line, card_size(view.size).0, 0.0, GAP);
+    let (columns, width) = ui::fit(line, ui::cover(size), ui::GAP);
     let cover = (width, (width * 1.5).floor());
-    let height = card_height(cover.1, view.size);
+    let height = card_height(cover.1, size);
     // A large library has far more cards than fit the window, and every movement of the page
     // builds the view anew. So only the lines near the window get their cards.
     let shown = lines_shown(app.scroll_of(ui::PAGE_SCROLL), app.size.height, height);
@@ -1217,7 +1204,7 @@ pub fn cards<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
             let card = container(poster_card(
                 app,
                 r,
-                view.size,
+                size,
                 cover,
                 local.contains(r.item.id.as_str()),
             ))
@@ -1226,7 +1213,7 @@ pub fn cards<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
             // view later are just there.
             motion::rise_unless(settled, card, line * 3 + place)
         });
-        row(cards).spacing(GAP).into()
+        row(cards).spacing(ui::GAP).into()
     });
     column(lines).spacing(LINE_GAP).width(Fill).into()
 }
@@ -1379,12 +1366,10 @@ fn episode_grid<'a>(
     rows: Vec<&'a EpisodeRow>,
 ) -> Element<'a, Msg> {
     responsive(move |size| {
-        let gap = theme::S4;
-        let columns = (((size.width + gap) / (EPISODE_MIN + gap)).floor() as usize).max(1);
-        let width = ((size.width - gap * (columns - 1) as f32) / columns as f32).floor();
+        let (columns, width) = ui::fit(size.width, ui::WIDE, ui::GAP);
         let lines = rows.chunks(columns).map(|chunk| {
             row(chunk.iter().map(|e| episode_card(app, item, e, width)))
-                .spacing(gap)
+                .spacing(ui::GAP)
                 .into()
         });
         column(lines).spacing(theme::S5).into()

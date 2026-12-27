@@ -460,8 +460,9 @@ impl Client {
             params.push(("searchTerm", term.to_owned()));
         }
         if !query.genres.is_empty() {
-            // Genres können Kommas enthalten, Jellyfin erwartet hier Pipes.
-            params.push(("genres", query.genres.join("|")));
+            // Genres may contain commas, so Jellyfin takes pipes here.
+            let names = musubi_domain::server_genres(&query.genres);
+            params.push(("genres", names.join("|")));
         }
         if !query.years.is_empty() {
             let years: Vec<String> = query.years.iter().map(i32::to_string).collect();

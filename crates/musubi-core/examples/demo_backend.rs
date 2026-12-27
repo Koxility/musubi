@@ -214,7 +214,7 @@ fn series_json((id, name, year, episodes, status): (&str, &str, i32, u32, &str))
     json!({
         "Id": id, "Name": name, "Type": "Series", "ProductionYear": year, "Status": status,
         "Overview": format!("Demo overview of {name}."),
-        "Genres": if year % 2 == 0 { json!(["Fantasy", "Adventure"]) } else { json!(["Adventure", "Drama", "Fantasy"]) },
+        "Genres": if year % 2 == 0 { json!(["Animation", "Sci-Fi & Fantasy", "Abenteuer", "Mecha", "Sci-Fi"]) } else { json!(["Animation", "Action & Adventure", "Drama", "Komödie", "Mystery"]) },
         "CommunityRating": 8.4, "ChildCount": 1 + episodes / 13, "RecursiveItemCount": episodes,
         // One title with a file, some with a link, the rest without a trailer.
         "LocalTrailerCount": u32::from(id == "s-frieren"),
@@ -240,7 +240,7 @@ fn films() -> Vec<Value> {
     .map(|(id, name, year)| {
         json!({
             "Id": id, "Name": name, "Type": "Movie", "ProductionYear": year,
-            "Overview": format!("Demo overview of {name}."), "Genres": ["Fantasy", "Drama"],
+            "Overview": format!("Demo overview of {name}."), "Genres": ["Animation", "Fantasy", "Science Fiction"],
             "CommunityRating": 8.6, "RunTimeTicks": 72_000_000_000u64,
             "ImageTags": {"Primary": "demo"}, "BackdropImageTags": ["demo"],
             "UserData": {"Played": is_played(id, id == "s-name"), "IsFavorite": is_favorite(id)},
@@ -500,9 +500,9 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                 .filter(|item| !favorites_only || item["UserData"]["IsFavorite"] == true)
                 .filter(|item| {
                     genre.as_ref().is_none_or(|genre| {
-                        item["Genres"]
-                            .as_array()
-                            .is_some_and(|all| all.iter().any(|g| g == genre))
+                        item["Genres"].as_array().is_some_and(|all| {
+                            all.iter().any(|g| genre.split('|').any(|name| g == name))
+                        })
                     })
                 })
                 .collect();
@@ -864,12 +864,15 @@ async fn kura() -> MockServer {
     let releases: Vec<Value> = all
         .iter()
         .enumerate()
-        .map(|(i, title)| {
-            let language = ["german_dub", "german_sub", "english_sub"][i % 3];
-            json!({
-                "site": "aniworld", "slug": title["slug"], "title": title["title"],
-                "season": i % 3, "number": i + 1, "released": format!("24.12.2026 {:02}:05", 23 - i),
-                "language": language,
+        // The site has a line for each episode in each language.
+        .flat_map(|(i, title)| {
+            (0..if i % 3 == 0 { 6 } else { 1 }).map(move |line| {
+                let language = ["german_dub", "german_sub", "english_sub"][(i + line) % 3];
+                json!({
+                    "site": "aniworld", "slug": title["slug"], "title": title["title"],
+                    "season": i % 3, "number": i + 1 + line / 3,
+                    "released": format!("24.12.2026 {:02}:05", 23 - i), "language": language,
+                })
             })
         })
         .collect();
@@ -884,7 +887,7 @@ async fn kura() -> MockServer {
                     json!({
                         "slug": title["slug"], "title": title["title"],
                         "cover_url": title["cover_url"], "season": 1, "number": i + 3,
-                        "time": format!("{:02}:30", 8 + i), "online": day == 0 && i < 4,
+                        "time": if i > 5 { "23:59".to_owned() } else { format!("{:02}:30", 8 + i) }, "online": day == 0 && i < 4,
                         "language": if i % 2 == 0 { "german_sub" } else { "german_dub" },
                     })
                 })

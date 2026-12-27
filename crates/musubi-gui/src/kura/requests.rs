@@ -1,15 +1,17 @@
 //! What was asked for, and what Kura downloads right now.
 
-use iced::widget::{column, container, row, text};
-use iced::{Center, Color, Element, Fill};
+use iced::widget::{column, responsive, row, text};
+use iced::{Center, Color, Element, Fill, Shrink};
 use musubi_core::domain::{KuraRequest, QueueTitle, RequestAction, RequestState};
 
-use super::{Msg, Tab, note, padded, page, want};
+use super::{Msg, note, padded, want};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::{theme, ui};
 
-const COVER: (f32, f32) = (44.0, 66.0);
+const COVER: (f32, f32) = (64.0, 96.0);
+/// Narrowest card.
+const CARD: f32 = 560.0;
 
 fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
     let account = app.auth.kura.as_ref();
@@ -33,7 +35,7 @@ fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
     }
     if let Some(day) = chrono::DateTime::from_timestamp(request.created_at, 0) {
         let day = day.with_timezone(&chrono::Local);
-        facts.push(day.format("%Y-%m-%d").to_string());
+        facts.push(day.format("%d.%m.%Y").to_string());
     }
     facts.retain(|fact| !fact.is_empty());
     let cover = app.kura.listed_cover(&request.site, &request.slug);
@@ -62,9 +64,7 @@ fn request<'a>(app: &'a App, request: &'a KuraRequest) -> Element<'a, Msg> {
             }
         }
     }
-    line.push(ui::tag(state, color))
-        .padding([theme::S3, theme::S2])
-        .into()
+    ui::card(line.push(ui::tag(state, color)))
 }
 
 fn queued(app: &App, title: QueueTitle) -> Element<'_, Msg> {
@@ -113,84 +113,66 @@ fn queued(app: &App, title: QueueTitle) -> Element<'_, Msg> {
         let failed = format!("{} failed: {}", title.failed, ui::ellipsize(&error, 160));
         lines = lines.push(ui::error_line(failed));
     }
-    row![
-        ui::picture(&app.images, cover, COVER.0, COVER.1, want),
-        lines.width(Fill)
-    ]
-    .spacing(theme::S3)
-    .padding([theme::S3, theme::S2])
-    .align_y(Center)
-    .into()
+    ui::card(
+        row![
+            ui::picture(&app.images, cover, COVER.0, COVER.1, want),
+            lines.width(Fill)
+        ]
+        .spacing(theme::S3)
+        .align_y(Center),
+    )
+}
+
+/// A part of the page: its cards next to each other while there is room.
+fn part<'a, T: 'a>(
+    name: &'static str,
+    hint: Option<&'static str>,
+    items: Vec<T>,
+    build: impl Fn(&T) -> Element<'a, Msg> + 'a,
+) -> Element<'a, Msg> {
+    let cards =
+        responsive(move |size| ui::columns(size.width, CARD, items.iter().map(&build).collect()))
+            .height(Shrink);
+    let head = column![ui::shelf_title(name)].push(hint.map(ui::muted));
+    ui::section(head.spacing(theme::S1).into(), cards)
 }
 
 pub fn view(app: &App) -> Element<'_, Msg> {
     let state = &app.kura;
     let titles = state.queue.as_ref().map(|queue| queue.titles());
-    let named = |name: &str, count: usize| {
-        if count == 0 {
-            name.to_owned()
-        } else {
-            format!("{name} {count}")
-        }
-    };
-    let open = state.requests.as_ref().map_or(0, |requests| {
-        let open = |r: &&KuraRequest| r.state == RequestState::Open;
-        requests.iter().filter(open).count()
-    });
-    let active = titles.as_ref().map_or(0, |titles| {
-        let active = |t: &&QueueTitle| !t.running.is_empty() || t.is_waiting();
-        titles.iter().filter(active).count()
-    });
-    let tab = |label, tab| (label, state.tab == tab, Msg::Tab(tab));
-    let header = ui::page_bar(
-        ui::tabs([
-            tab(named("Requests", open), Tab::Requests),
-            tab(named("Queue", active), Tab::Queue),
-        ]),
-        vec![],
-    );
-
     let (Some(requests), Some(titles)) = (&state.requests, titles) else {
-        let error = state.poll_error.as_deref();
-        return page(header, note(error, "Loading from Kura…"));
+        return note(state.poll_error.as_deref(), "Loading from Kura…");
     };
-    let rows: Vec<Element<'_, Msg>> = match state.tab {
-        Tab::Requests if requests.is_empty() => {
-            let empty = ui::empty_state(
-                Icon::Inbox,
-                "No requests yet",
-                "Find a title under Discover or in the Calendar and ask for it there.",
-            );
-            return page(header, empty);
-        }
-        Tab::Queue if titles.is_empty() => {
-            let empty = ui::empty_state(
-                Icon::Download,
-                "The queue is empty",
-                "Accepted requests show up here while Kura downloads them.",
-            );
-            return page(header, empty);
-        }
-        Tab::Requests => {
-            // What waits comes first, then the newest.
-            let mut sorted: Vec<&KuraRequest> = requests.iter().collect();
-            sorted.sort_by_key(|r| (r.state != RequestState::Open, -r.created_at));
-            sorted.into_iter().map(|r| request(app, r)).collect()
-        }
-        Tab::Queue => titles.into_iter().map(|t| queued(app, t)).collect(),
-    };
-    let mut content = column![].spacing(theme::S3);
-    if let Some(error) = &state.poll_error {
-        content = content.push(ui::error_line(error.as_str()));
+    // The queue is news while something in it moves or went wrong.
+    let queue = titles
+        .iter()
+        .any(|t| !t.running.is_empty() || t.is_waiting() || t.failed > 0)
+        .then(|| {
+            let paused = state.queue.as_ref().is_some_and(|q| q.paused);
+            let hint = "The queue is paused. Running downloads finish, and new ones wait.";
+            part("Queue", paused.then_some(hint), titles, |title| {
+                queued(app, title.clone())
+            })
+        });
+    if requests.is_empty() && queue.is_none() {
+        return ui::empty_state(
+            Icon::Inbox,
+            "No requests yet",
+            "Find a title under Discover or in the Calendar and ask for it there.",
+        );
     }
-    if state.tab == Tab::Queue && state.queue.as_ref().is_some_and(|q| q.paused) {
-        content = content.push(ui::muted(
-            "The queue is paused. Running downloads finish, and new ones wait.",
-        ));
-    }
-    let list = container(ui::divided(rows))
-        .padding([theme::S1, theme::S3])
-        .width(Fill)
-        .style(theme::surface);
-    page(header, padded(content.push(list)))
+    let asked = (!requests.is_empty()).then(|| {
+        // What waits comes first, then the newest.
+        let mut sorted: Vec<&KuraRequest> = requests.iter().collect();
+        sorted.sort_by_key(|r| (r.state != RequestState::Open, -r.created_at));
+        part("Requests", None, sorted, |r| request(app, r))
+    });
+    let error = state.poll_error.as_deref().map(ui::error_line);
+    padded(
+        column![]
+            .push(error)
+            .push(queue)
+            .push(asked)
+            .spacing(theme::S6),
+    )
 }

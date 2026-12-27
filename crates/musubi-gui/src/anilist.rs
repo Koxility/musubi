@@ -20,14 +20,8 @@ use crate::{library, motion, sync, theme, ui};
 /// Inset of the cards, so the hover surface shows around the cover.
 const CARD_PADDING: f32 = 6.0;
 
-/// Cover of a card for each size preset.
-fn cover_size(size: ViewSize) -> (f32, f32) {
-    match size {
-        ViewSize::Small => (118.0, 168.0),
-        ViewSize::Medium => (154.0, 218.0),
-        ViewSize::Large => (196.0, 278.0),
-    }
-}
+/// Height of a cover on AniList for its width.
+const COVER_SHAPE: f32 = 1.42;
 
 /// Cover at the start of a list row for each size preset.
 fn thumb_size(size: ViewSize) -> (f32, f32) {
@@ -780,14 +774,15 @@ fn entry_card<'a>(
 /// out by it to line the covers up with the heading.
 fn card_grid<'a>(app: &'a App, entries: Vec<&'a ListEntry>, size: ViewSize) -> Element<'a, Msg> {
     let grid = responsive(move |space| {
-        let min = cover_size(size);
-        let (columns, width) = ui::fit(space.width, min.0, CARD_PADDING, theme::S2);
-        let cover = (width, (width * min.1 / min.0).floor());
+        let line = space.width - 2.0 * CARD_PADDING;
+        let (columns, width) = ui::fit(line, ui::cover(size), ui::GAP);
+        let cover = (width, (width * COVER_SHAPE).floor());
         let lines = entries.chunks(columns).enumerate().map(|(index, line)| {
             let cards = line.iter().enumerate().map(|(place, entry)| {
                 motion::rise(entry_card(app, entry, size, cover), index * 3 + place)
             });
-            row(cards).spacing(theme::S2).into()
+            // The insets of two neighbours are a part of the gap.
+            row(cards).spacing(ui::GAP - 2.0 * CARD_PADDING).into()
         });
         column(lines).spacing(theme::S3).into()
     })

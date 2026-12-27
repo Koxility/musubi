@@ -18,10 +18,9 @@ const SHELF_PADDING: Padding = Padding {
     bottom: 0.0,
     left: ui::PAGE_PADDING,
 };
-const WIDE: (f32, f32) = (320.0, 180.0);
-const POSTER: (f32, f32) = (192.0, 288.0);
-/// Inset of the cards, so a picture that grows under the pointer is not cut off.
-const CARD_PADDING: f32 = 7.0;
+/// Inset of the cards of a shelf. With the space between them it makes the gap covers have
+/// everywhere.
+const CARD_PADDING: f32 = (ui::GAP - theme::S3) / 2.0;
 /// The pointer must travel this far before a press is a drag and not a click on a card.
 const DRAG_THRESHOLD: f32 = 6.0;
 /// Seconds in which a glide covers about two thirds of what is left of it.
@@ -316,38 +315,49 @@ fn picture_button<'a>(item: &ShelfItem, picture: Element<'a, Msg>) -> Element<'a
 }
 
 fn wide_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
-    let picture = ui::picture(&app.images, Some(wide_image(item)), WIDE.0, WIDE.1, want);
-    let image = ui::with_progress(picture, item.progress(), WIDE, theme::WATCH);
+    let width = (ui::page_cover(app.size) * ui::WIDE / ui::COVER).floor();
+    let size = (width, (width * 9.0 / 16.0).floor());
+    let fits = |font: f32| (width / (font * 0.56)) as usize;
+    let picture = ui::picture(&app.images, Some(wide_image(item)), size.0, size.1, want);
+    let image = ui::with_progress(picture, item.progress(), size, theme::WATCH);
     let detail = match (item.subtitle.as_deref(), remaining(item)) {
-        (Some(subtitle), Some(left)) => format!("{} · {left}", ui::ellipsize(subtitle, 34)),
-        (Some(subtitle), None) => ui::ellipsize(subtitle, 50),
+        (Some(subtitle), Some(left)) => {
+            let rest = fits(theme::T_SMALL).saturating_sub(left.len() + 3);
+            format!("{} · {left}", ui::ellipsize(subtitle, rest))
+        }
+        (Some(subtitle), None) => ui::ellipsize(subtitle, fits(theme::T_SMALL)),
         (None, Some(left)) => left,
         (None, None) => String::new(),
     };
     let words = column![
-        text(ui::ellipsize(&item.title, 40))
+        text(ui::ellipsize(&item.title, fits(theme::T_CARD)))
             .size(theme::T_CARD)
             .font(theme::SEMIBOLD),
         text(detail).size(theme::T_SMALL).color(theme::TEXT_2),
     ]
     .spacing(3);
-    let picture = hover(picture_button(item, image), play_overlay(item, WIDE));
-    card(item, motion::lift(picture), words.into(), WIDE.0)
+    let picture = hover(picture_button(item, image), play_overlay(item, size));
+    card(item, motion::lift(picture), words.into(), size.0)
 }
 
 fn poster_card<'a>(app: &'a App, item: &ShelfItem) -> Element<'a, Msg> {
+    let width = ui::page_cover(app.size);
+    let size = (width, (width * 1.5).floor());
     let key = ImageKey::Poster(item.library_id.clone());
     let year = item.year.map(|y| y.to_string()).unwrap_or_default();
-    let picture = ui::picture(&app.images, Some(key), POSTER.0, POSTER.1, want);
+    let picture = ui::picture(&app.images, Some(key), size.0, size.1, want);
     let words = column![
-        text(ui::ellipsize(&item.title, 23))
-            .size(theme::T_BODY)
-            .font(theme::MEDIUM),
+        text(ui::ellipsize(
+            &item.title,
+            (width / (theme::T_BODY * 0.56)) as usize
+        ))
+        .size(theme::T_BODY)
+        .font(theme::MEDIUM),
         ui::muted(year),
     ]
     .spacing(3);
     let picture = motion::lift(picture_button(item, picture));
-    card(item, picture, words.into(), POSTER.0)
+    card(item, picture, words.into(), size.0)
 }
 
 /// The title in the banner and the height of its picture, while Home shows one.

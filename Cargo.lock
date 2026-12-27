@@ -2355,8 +2355,18 @@ dependencies = [
  "bytes",
  "iced_core",
  "iced_futures",
+ "iced_selector",
  "raw-window-handle",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "iced_selector"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1442ccc30959cc48b3a624233521ef7f3bc3e06528b6fe306c3a775fbddc4fe"
+dependencies = [
+ "iced_core",
 ]
 
 [[package]]
@@ -3156,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "musubi"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3172,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-anilist"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3191,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-core"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3224,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-domain"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "chrono",
  "serde",
@@ -3234,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-gui"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3259,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-jellyfin"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "musubi-domain",
  "reqwest",
@@ -3275,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-kura"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "musubi-domain",
  "reqwest",
@@ -3290,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-player"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "async-trait",
  "musubi-domain",
@@ -3301,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-store"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "directories",
  "keyring-core",

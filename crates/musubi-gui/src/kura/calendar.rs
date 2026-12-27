@@ -1,17 +1,19 @@
-//! When new episodes come out: a week from today, one day at a time.
+//! When new episodes come out: a week from today, day by day.
 
 use iced::widget::{button, column, container, responsive, row, text};
-use iced::{Center, Element, Fill, Shrink};
-use musubi_core::domain::{CalendarCard, KuraSite, KuraTitle, kura_episode_code};
+use iced::{Center, Element, Shrink};
+use musubi_core::domain::{CalendarCard, CalendarDay, KuraSite, KuraTitle, kura_episode_codes};
 
-use super::{Msg, inset, languages, note, padded_grids, page, want};
+use super::{Msg, languages, note, padded, page, want};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{motion, theme, ui};
 
-/// Narrowest cover; the cards of a line share its width.
-const COVER_MIN: f32 = 156.0;
+/// The part of the page with this day, so the row of days can lead there.
+pub fn section(index: usize) -> iced::widget::Id {
+    iced::widget::Id::from(format!("kura-day-{index}"))
+}
 
 fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
     let entry = card.entry;
@@ -27,13 +29,18 @@ fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
     } else {
         ui::icon(Icon::Clock, 13.0, theme::TEXT_3)
     };
+    let time: Element<'a, Msg> = match entry.known_time() {
+        Some(time) => text(time.to_owned())
+            .size(theme::T_SMALL)
+            .font(theme::SEMIBOLD)
+            .into(),
+        None => ui::muted("Time unknown"),
+    };
     let when = row![
         out,
-        text(entry.time.clone())
-            .size(theme::T_SMALL)
-            .font(theme::SEMIBOLD),
+        time,
         ui::spacer(),
-        ui::muted(kura_episode_code(entry.season, entry.number)),
+        ui::muted(kura_episode_codes(entry.season, &card.numbers)),
     ]
     .spacing(theme::S1)
     .align_y(Center);
@@ -46,7 +53,10 @@ fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
         aliases: Vec::new(),
     };
     // An episode that is not out yet cannot be downloaded on its own.
-    let episode = entry.online.then_some((entry.season, entry.number));
+    let episode = match card.numbers.as_slice() {
+        [number] if entry.online => Some((entry.season, *number)),
+        _ => None,
+    };
     let card = button(
         column![
             cover,
@@ -59,7 +69,7 @@ fn card<'a>(app: &'a App, card: CalendarCard, width: f32) -> Element<'a, Msg> {
         .spacing(theme::S2)
         .width(width),
     )
-    .padding(ui::CARD_INSET)
+    .padding(0)
     .style(theme::bare)
     .on_press(Msg::Open(title, episode));
     motion::lift(card)
@@ -87,38 +97,44 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         };
         (name.to_owned(), index == state.day, Msg::Day(index))
     });
-    let hint = "AniWorld, times are approximate and in German time";
+    let hint = "Approximate, in German time";
     let header = ui::page_bar(ui::tabs(tabs), vec![container(ui::muted(hint)).into()]);
 
-    let Some(day) = days.get(state.day) else {
-        return page(header, note(None, ""));
+    let days = days
+        .iter()
+        .enumerate()
+        .map(|(index, day)| container(day_section(app, day)).id(section(index)).into());
+    page(header, padded(column(days).spacing(theme::S6)))
+}
+
+/// A day with its name and what comes out.
+fn day_section<'a>(app: &'a App, day: &'a CalendarDay) -> Element<'a, Msg> {
+    let cards = day.cards();
+    let name = if day.today {
+        "Today"
+    } else {
+        day.weekday_name()
     };
-    let mut cards = day.cards();
-    cards.sort_by(|a, b| a.entry.time.cmp(&b.entry.time));
-    let count = cards.len();
-    let content = if cards.is_empty() {
-        inset(ui::muted("Nothing announced for this day."))
+    let heading = row![
+        ui::shelf_title(name),
+        ui::muted(if day.today {
+            format!("{}, {}", day.weekday_name(), day.date)
+        } else {
+            day.date.clone()
+        }),
+    ]
+    .spacing(theme::S3)
+    .align_y(iced::Bottom);
+    let content: Element<'a, Msg> = if cards.is_empty() {
+        ui::muted("Nothing announced for this day.")
     } else {
         responsive(move |size| {
-            let (columns, width) = ui::fit(size.width, COVER_MIN, ui::CARD_INSET, theme::S1);
+            let (columns, width) = ui::fit(size.width, ui::COVER, ui::GAP);
             let cards = cards.iter().map(|c| card(app, c.clone(), width));
             ui::card_grid(columns, cards.collect())
         })
         .height(Shrink)
         .into()
     };
-    let heading = row![
-        ui::heading_count(day.weekday_name(), count),
-        ui::muted(day.date.as_str()),
-    ]
-    .spacing(theme::S3)
-    .align_y(Center);
-    page(
-        header,
-        padded_grids(
-            column![inset(heading), content]
-                .spacing(theme::S3)
-                .width(Fill),
-        ),
-    )
+    ui::section(heading.into(), content)
 }

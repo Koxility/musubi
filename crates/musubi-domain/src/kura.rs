@@ -130,11 +130,78 @@ pub struct CalendarEntry {
     pub online: bool,
 }
 
-/// An episode of the calendar with every language it comes out in at that time.
+/// What of a title comes out at one time, in every language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarCard {
     pub entry: CalendarEntry,
+    /// Nearly always one episode. Without a time, all of a season stand together.
+    pub numbers: Vec<u32>,
     pub languages: Vec<KuraLanguage>,
+}
+
+/// What the site writes when it does not know the time.
+const NO_TIME: &str = "23:59";
+
+impl CalendarEntry {
+    /// When it comes out, unless the site has no idea.
+    pub fn known_time(&self) -> Option<&str> {
+        Some(self.time.as_str()).filter(|time| !time.is_empty() && *time != NO_TIME)
+    }
+}
+
+/// Everything a site published lately of one season, as one entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseCard {
+    /// The latest of them.
+    pub release: KuraRelease,
+    pub numbers: Vec<u32>,
+    pub languages: Vec<KuraLanguage>,
+}
+
+/// One card per season of a title, in the order the site lists them. The site has a line of
+/// its own for each episode in each language.
+pub fn release_cards(releases: &[KuraRelease]) -> Vec<ReleaseCard> {
+    let mut cards: Vec<ReleaseCard> = Vec::new();
+    for release in releases {
+        let same = |card: &&mut ReleaseCard| {
+            let first = &card.release;
+            (&first.site, &first.slug, first.season)
+                == (&release.site, &release.slug, release.season)
+        };
+        match cards.iter_mut().find(same) {
+            Some(card) => {
+                insert(&mut card.numbers, release.number);
+                add_language(&mut card.languages, release.language);
+            }
+            None => cards.push(ReleaseCard {
+                release: release.clone(),
+                numbers: vec![release.number],
+                languages: release.language.into_iter().collect(),
+            }),
+        }
+    }
+    for card in &mut cards {
+        in_order(&mut card.languages);
+    }
+    cards
+}
+
+fn insert(numbers: &mut Vec<u32>, number: u32) {
+    if let Err(place) = numbers.binary_search(&number) {
+        numbers.insert(place, number);
+    }
+}
+
+fn add_language(languages: &mut Vec<KuraLanguage>, language: Option<KuraLanguage>) {
+    if let Some(language) = language.filter(|language| !languages.contains(language)) {
+        languages.push(language);
+    }
+}
+
+/// Languages in the same order on every card.
+fn in_order(languages: &mut [KuraLanguage]) {
+    let place = |language: &KuraLanguage| KuraLanguage::ALL.iter().position(|l| l == language);
+    languages.sort_by_key(|language| place(language).unwrap_or(KuraLanguage::ALL.len()));
 }
 
 impl CalendarDay {
@@ -154,31 +221,60 @@ impl CalendarDay {
             .unwrap_or("Day")
     }
 
-    /// One card per episode and time; the site lists each language on its own.
+    /// One card per episode and time, the earliest first and those without a time last; the
+    /// site lists each language on its own.
     pub fn cards(&self) -> Vec<CalendarCard> {
         let mut cards: Vec<CalendarCard> = Vec::new();
         for entry in &self.entries {
             let same = cards.iter_mut().find(|card| {
                 let e = &card.entry;
-                (&e.slug, e.season, e.number, &e.time)
-                    == (&entry.slug, entry.season, entry.number, &entry.time)
+                (&e.slug, e.season, e.known_time())
+                    == (&entry.slug, entry.season, entry.known_time())
+                    && (e.number == entry.number || entry.known_time().is_none())
             });
             match same {
                 Some(card) => {
                     card.entry.online |= entry.online;
-                    if let Some(language) = entry.language
-                        && !card.languages.contains(&language)
-                    {
-                        card.languages.push(language);
-                    }
+                    insert(&mut card.numbers, entry.number);
+                    add_language(&mut card.languages, entry.language);
                 }
                 None => cards.push(CalendarCard {
                     entry: entry.clone(),
+                    numbers: vec![entry.number],
                     languages: entry.language.into_iter().collect(),
                 }),
             }
         }
+        for card in &mut cards {
+            in_order(&mut card.languages);
+        }
+        cards.sort_by(|a, b| {
+            let time = |card: &CalendarCard| {
+                let time = card.entry.known_time().map(str::to_owned);
+                (time.is_none(), time)
+            };
+            time(a).cmp(&time(b))
+        });
         cards
+    }
+}
+
+/// Several episodes of a season in short, e.g. `S1:E1–E3, E7`.
+pub fn kura_episode_codes(season: u32, numbers: &[u32]) -> String {
+    let mark = if season == 0 { "" } else { "E" };
+    let mut parts: Vec<String> = Vec::new();
+    for run in numbers.chunk_by(|a, b| a + 1 == *b) {
+        parts.push(match run {
+            [first, .., last] => format!("{mark}{first}–{mark}{last}"),
+            [only] => format!("{mark}{only}"),
+            [] => continue,
+        });
+    }
+    let parts = parts.join(", ");
+    if season == 0 {
+        format!("Film {parts}")
+    } else {
+        format!("S{season}:{parts}")
     }
 }
 
@@ -595,6 +691,52 @@ mod tests {
         assert!(cards[0].entry.online);
         assert_eq!(cards[0].languages.len(), 2);
         assert_eq!(day.weekday_name(), "Thursday");
+
+        // Without a time, the episodes of a title are one card at the end of the day.
+        let unknown = |number| CalendarEntry {
+            number,
+            time: "23:59".into(),
+            ..entry(KuraLanguage::EnglishSub, false)
+        };
+        let day = CalendarDay {
+            entries: vec![unknown(7), unknown(1), entry(KuraLanguage::GermanSub, true)],
+            ..day
+        };
+        let cards = day.cards();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].entry.known_time(), Some("13:40"));
+        assert_eq!(cards[1].entry.known_time(), None);
+        assert_eq!(cards[1].numbers, [1, 7]);
+    }
+
+    #[test]
+    fn releases_of_a_season_are_one_card() {
+        let release = |slug: &str, number, language| KuraRelease {
+            site: KuraSite::aniworld(),
+            slug: slug.into(),
+            title: slug.to_uppercase(),
+            season: 1,
+            number,
+            language: Some(language),
+            released: "27.12.2026 03:20".into(),
+        };
+        let cards = release_cards(&[
+            release("a", 3, KuraLanguage::EnglishSub),
+            release("a", 3, KuraLanguage::GermanDub),
+            release("b", 5, KuraLanguage::GermanSub),
+            release("a", 2, KuraLanguage::EnglishSub),
+            release("a", 1, KuraLanguage::EnglishSub),
+        ]);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].numbers, [1, 2, 3]);
+        assert_eq!(
+            cards[0].languages,
+            [KuraLanguage::GermanDub, KuraLanguage::EnglishSub]
+        );
+        assert_eq!(kura_episode_codes(1, &cards[0].numbers), "S1:E1–E3");
+        assert_eq!(kura_episode_codes(1, &[1, 7]), "S1:E1, E7");
+        assert_eq!(kura_episode_codes(2, &[4]), "S2:E4");
+        assert_eq!(kura_episode_codes(0, &[1, 2]), "Film 1–2");
     }
 
     #[test]
