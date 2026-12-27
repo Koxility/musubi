@@ -223,6 +223,12 @@ pub enum ViewSize {
 
 impl ViewSize {
     pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    /// The size `by` steps further, or the last one there is.
+    pub fn step(self, by: i32) -> Self {
+        let at = Self::ALL.iter().position(|size| *size == self).unwrap_or(1) as i32;
+        Self::ALL[(at + by).clamp(0, 2) as usize]
+    }
 }
 
 /// The view a user picked for one page.
@@ -251,6 +257,10 @@ pub struct UiConfig {
     /// The guided setup was completed or dismissed on purpose.
     pub setup_completed: bool,
     pub library: ViewConfig,
+    /// The library went back to medium covers once, after their sizes had changed with
+    /// 0.10.3. Files from before do not have this.
+    #[serde(default)]
+    pub library_size_reset: bool,
     /// The AniList lists. They start as a list, because that view shows score and notes.
     pub anilist: ViewConfig,
     /// Closing the window leaves Musubi running in the tray.
@@ -271,6 +281,7 @@ impl Default for UiConfig {
         Self {
             setup_completed: false,
             library: ViewConfig::default(),
+            library_size_reset: true,
             anilist: ViewConfig {
                 mode: ViewMode::List,
                 size: ViewSize::Medium,
@@ -295,6 +306,16 @@ impl Config {
         }
     }
 
+    /// Brings a file from an older version up to date; true when something changed.
+    pub fn upgrade(&mut self) -> bool {
+        if self.ui.library_size_reset {
+            return false;
+        }
+        self.ui.library.size = ViewSize::Medium;
+        self.ui.library_size_reset = true;
+        true
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         let text = toml::to_string_pretty(self)?;
         atomic_write(path, text.as_bytes(), 0o600)?;
@@ -305,6 +326,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_library_goes_back_to_medium_once() {
+        let old = "[ui.library]\nmode = \"list\"\nsize = \"large\"\n";
+        let mut config: Config = toml::from_str(old).unwrap();
+        assert!(config.upgrade());
+        assert_eq!(config.ui.library.size, ViewSize::Medium);
+        assert_eq!(config.ui.library.mode, ViewMode::List, "only the size");
+
+        // What is picked afterwards stays, also after a restart.
+        config.ui.library.size = ViewSize::Large;
+        let mut config: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert!(!config.upgrade());
+        assert_eq!(config.ui.library.size, ViewSize::Large);
+        assert!(!Config::default().upgrade(), "nothing to do for a new user");
+    }
 
     #[test]
     fn missing_file_gives_defaults_and_partial_files_merge() {

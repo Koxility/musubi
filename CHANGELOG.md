@@ -4,6 +4,18 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-27
+
+### Added
+
+- `Ctrl` and the mouse wheel change the size of the covers in the library and on AniList.
+
+### Changed
+
+- The banner on Home is taller, and the rows below grow as you scroll down.
+- Covers on AniList are smaller, so more fit in a row.
+- The library is set back to medium covers once.
+
 ## [0.10.3] - 2026-12-27
 
 ### Changed

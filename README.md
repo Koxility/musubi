@@ -168,7 +168,7 @@ The bar at the top has *Home*, *Library*, *Search*, *AniList* and, with a server
 
 The banner on Home takes turns between ten random titles. *Watch Now* plays the next episode you have not seen, and *Trailer* shows up for titles that have one: a file on your server plays in Musubi, a link opens in the browser. Trailers never count as watched. Under *Settings → Home* you choose the library for the banner, and turn off trailers in it. *Reduce motion* under *General* turns off the animations.
 
-Library (under *Filters*) and AniList have a view switch: grid or list, each in three sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel or the arrows in the row header.
+Library (under *Filters*) and AniList have a view switch: grid or list, each in three sizes. `Ctrl` + mouse wheel goes through the sizes. Musubi remembers the choice per page. The rows on Home scroll sideways by dragging the cards with the mouse, with a touchpad swipe, `Shift` + mouse wheel or the arrows in the row header.
 
 ### Kura
 
@@ -222,6 +222,7 @@ Under *Settings → General* you can switch this off, or let Musubi start with y
 |---|---|
 | `Ctrl+1` … `Ctrl+9` | Switch page: Home, Library, AniList, Mapping, Sync, Settings, Profile, Search, Discover (with Kura) |
 | `Ctrl+F` | Search |
+| `Ctrl` + mouse wheel | Library, AniList: size of the covers |
 | `Ctrl+R` | Refresh |
 | `Esc` | Close a dialog, the detail page or the player |
 | `Space` / `Ctrl+P` | Play / pause |

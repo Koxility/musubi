@@ -22,6 +22,25 @@ const CARD_PADDING: f32 = 6.0;
 
 /// Height of a cover on AniList for its width.
 const COVER_SHAPE: f32 = 1.42;
+/// Covers are smaller here than elsewhere: the panel takes room, and lists are long.
+const COVER_SHARE: f32 = 0.82;
+
+/// The width covers are meant to have.
+fn cover_width(size: ViewSize) -> f32 {
+    ui::cover(size) * COVER_SHARE
+}
+
+/// Height of the page per title, up to a factor all sizes share.
+pub fn room_per_title(view: ViewConfig) -> f32 {
+    match view.mode {
+        // The cover and two lines of text, in columns that get fewer as they get wider.
+        ViewMode::Grid => {
+            let width = cover_width(view.size);
+            (width * COVER_SHAPE + 60.0) * (width + ui::GAP)
+        }
+        ViewMode::List => thumb_size(view.size).1 + 13.0,
+    }
+}
 
 /// Cover at the start of a list row for each size preset.
 fn thumb_size(size: ViewSize) -> (f32, f32) {
@@ -775,7 +794,7 @@ fn entry_card<'a>(
 fn card_grid<'a>(app: &'a App, entries: Vec<&'a ListEntry>, size: ViewSize) -> Element<'a, Msg> {
     let grid = responsive(move |space| {
         let line = space.width - 2.0 * CARD_PADDING;
-        let (columns, width) = ui::fit(line, ui::cover(size), ui::GAP);
+        let (columns, width) = ui::fit(line, cover_width(size), ui::GAP);
         let cover = (width, (width * COVER_SHAPE).floor());
         let lines = entries.chunks(columns).enumerate().map(|(index, line)| {
             let cards = line.iter().enumerate().map(|(place, entry)| {

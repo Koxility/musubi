@@ -230,7 +230,10 @@ impl Core {
     /// Öffnet Konfiguration, Datenbank und gespeicherte Sitzungen, ohne das Netz zu nutzen.
     /// Muss innerhalb eines Tokio-Runtimes aufgerufen werden.
     pub async fn open(paths: Paths, options: CoreOptions) -> Result<Self> {
-        let config = Config::load(&paths.config_file())?;
+        let mut config = Config::load(&paths.config_file())?;
+        if config.upgrade() {
+            config.save(&paths.config_file())?;
+        }
         let secrets = open_secret_store(config.secrets.backend, &paths)?;
         let db = Db::open(&paths.database_file())?;
 

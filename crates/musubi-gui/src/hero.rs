@@ -22,8 +22,9 @@ const DWELL: u32 = 10;
 const TRAILER_AFTER: u32 = 3;
 /// How far the picture reaches below the banner, fading out behind the first shelf.
 pub const OVERHANG: f32 = 170.0;
-/// Share of the window the banner takes, so the first shelf stays in view below.
-const SHARE: f32 = 0.78;
+/// Share of the window the banner takes. The name of the first shelf and the top of its
+/// cards stay in view below.
+const SHARE: f32 = 0.9;
 const MIN: f32 = 420.0;
 /// Room for the lettering of a title.
 const LETTERING: Size = Size::new(620.0, 250.0);
@@ -719,7 +720,14 @@ mod tests {
 
     #[test]
     fn the_banner_leaves_room_for_the_first_shelf() {
-        assert!(height(Size::new(1700.0, 1235.0)) < 1000.0);
+        // The heading of the shelf, below its gap.
+        let heading = theme::S5 + theme::T_SHELF * 1.3;
+        for window in [620.0, 800.0, 1235.0] {
+            assert!(
+                window - height(Size::new(1700.0, window)) > heading,
+                "{window}"
+            );
+        }
         assert_eq!(height(Size::new(960.0, 400.0)), MIN);
     }
 }

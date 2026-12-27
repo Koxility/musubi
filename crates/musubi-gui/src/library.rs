@@ -1178,6 +1178,18 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
     cards(app, rows, view.size)
 }
 
+/// Height of the page per title.
+pub fn room_per_title(app: &App, view: ViewConfig) -> f32 {
+    match view.mode {
+        ViewMode::Grid => {
+            let line = app.size.width - 2.0 * ui::PAGE_PADDING;
+            let (columns, width) = ui::fit(line, ui::cover(view.size), ui::GAP);
+            (card_height((width * 1.5).floor(), view.size) + LINE_GAP) / columns as f32
+        }
+        ViewMode::List => thumb_size(view.size).1 + 2.0 * theme::S2 + 1.0,
+    }
+}
+
 /// How many cards of the usual size share a line of the page.
 pub fn per_line(app: &App) -> usize {
     let line = app.size.width - 2.0 * ui::PAGE_PADDING;
