@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, container, pick_list, row, text};
+use iced::widget::{column, pick_list, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::DownloadStorage;
 use musubi_core::domain::{Download, DownloadState, format_size};
@@ -12,7 +12,7 @@ use musubi_core::domain::{Download, DownloadState, format_size};
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{library, theme, ui};
+use crate::{library, settings, theme, ui};
 
 const POSTER: (f32, f32) = (46.0, 69.0);
 /// Nobody picks a folder this fast; an answer within it means the dialog never opened.
@@ -28,14 +28,6 @@ const LIMITS: [Option<u64>; 8] = [
     Some(500_000_000_000),
     Some(1_000_000_000_000),
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Tab {
-    #[default]
-    Downloaded,
-    Queue,
-    Storage,
-}
 
 /// A choice in the limit pick list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +47,6 @@ pub struct State {
     /// Every download, oldest first. The title page reads it too.
     pub downloads: Vec<Download>,
     storage: Option<DownloadStorage>,
-    tab: Tab,
     /// The folder dialog is open.
     choosing: bool,
 }
@@ -66,7 +57,6 @@ pub enum Msg {
     /// The page moved.
     Loaded(Result<Vec<Download>, String>),
     Storage(Result<DownloadStorage, String>),
-    Tab(Tab),
     OpenTitle(String),
     /// Plays a downloaded file, also without the server.
     Play(String),
@@ -137,13 +127,6 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Loaded(Ok(downloads)) => app.downloads.downloads = downloads,
         Msg::Storage(Ok(storage)) => app.downloads.storage = Some(storage),
         Msg::Loaded(Err(error)) | Msg::Storage(Err(error)) => app.toast(error, false),
-        Msg::Tab(tab) => {
-            app.downloads.tab = tab;
-            app.view_changed();
-            if tab == Tab::Storage {
-                return load_storage(app);
-            }
-        }
         Msg::OpenTitle(title_id) => {
             return ui::perform(
                 async move { core.library_item(&title_id).await },
@@ -235,14 +218,6 @@ fn file_label(download: &Download) -> String {
     }
 }
 
-fn group<'a>(rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(ui::divided(rows))
-        .padding([theme::S1, theme::S3])
-        .width(Fill)
-        .style(theme::surface)
-        .into()
-}
-
 /// Finished files, one block per series or movie.
 fn downloaded_view(app: &App) -> Element<'_, Msg> {
     let done: Vec<&Download> = app
@@ -252,11 +227,8 @@ fn downloaded_view(app: &App) -> Element<'_, Msg> {
         .filter(|d| d.state == DownloadState::Done)
         .collect();
     if done.is_empty() {
-        return ui::empty_state(
-            Icon::Downloaded,
-            "Nothing downloaded yet",
-            "Use the download button on a title page to keep a movie or a season on this \
-             computer for watching offline.",
+        return ui::muted(
+            "Nothing yet. The download button on a title page keeps a movie or a season here.",
         );
     }
     let mut titles: Vec<&str> = Vec::new();
@@ -329,9 +301,9 @@ fn downloaded_view(app: &App) -> Element<'_, Msg> {
         if first.season.is_some() {
             rows.extend(files.into_iter().map(file_row));
         }
-        group(rows)
+        ui::divided(rows).into()
     });
-    column(blocks).spacing(theme::S3).into()
+    ui::divided(blocks.collect()).into()
 }
 
 fn play_button(download: &Download) -> Element<'_, Msg> {
@@ -482,17 +454,30 @@ fn queue_view(app: &App) -> Element<'_, Msg> {
         .filter(|d| d.state != DownloadState::Done)
         .map(|d| queue_row(d, app.now))
         .collect();
-    if rows.is_empty() {
-        return ui::empty_state(
-            Icon::Download,
-            "Nothing waiting",
-            "Downloads you start show up here until they are complete.",
-        );
-    }
-    group(rows)
+    ui::divided(rows).into()
 }
 
-fn storage_view(app: &App) -> Element<'_, Msg> {
+/// How much room there is.
+fn numbers(storage: &DownloadStorage) -> Element<'_, Msg> {
+    let free = storage
+        .free
+        .map_or_else(|| "Unknown".to_owned(), format_size);
+    let limit = storage.limit.map_or_else(|| "None".to_owned(), format_size);
+    row![
+        ui::stat(
+            Icon::Download,
+            "Used by downloads",
+            format_size(storage.used),
+            theme::TEXT
+        ),
+        ui::stat(Icon::Disk, "Free on the drive", free, theme::TEXT),
+        ui::stat(Icon::Folder, "Limit", limit, theme::TEXT),
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
+fn storage(app: &App) -> Element<'_, Msg> {
     let state = &app.downloads;
     let Some(storage) = &state.storage else {
         return ui::muted("Reading the folder…");
@@ -514,41 +499,23 @@ fn storage_view(app: &App) -> Element<'_, Msg> {
     if custom {
         folder_actions = folder_actions.push(ui::quiet("Use default", Msg::DefaultFolder));
     }
-    let folder = ui::card(
-        column![
-            row![
-                ui::icon(Icon::Folder, 18.0, theme::TEXT_2),
-                text(storage.folder.display().to_string())
-                    .size(theme::T_BODY)
-                    .font(theme::MONO)
-                    .width(Fill),
-                folder_actions,
-            ]
-            .spacing(theme::S3)
-            .align_y(Center),
-            ui::muted("New downloads go here. Files you already downloaded stay where they are."),
-        ]
-        .spacing(theme::S2),
-    );
+    let folder = row![
+        text(storage.folder.display().to_string())
+            .size(theme::T_SMALL)
+            .font(theme::MONO)
+            .color(theme::TEXT_2)
+            .width(Fill),
+        folder_actions,
+    ]
+    .spacing(theme::S3)
+    .align_y(Center);
 
-    let free = storage
-        .free
-        .map_or_else(|| "Unknown".to_owned(), format_size);
-    let limit = storage.limit.map_or_else(|| "None".to_owned(), format_size);
     let mut options: Vec<LimitOption> = LIMITS.into_iter().map(LimitOption).collect();
     // A limit set by hand in the config stays selectable.
     if !LIMITS.contains(&storage.limit) {
         options.push(LimitOption(storage.limit));
     }
-    let mut space = column![
-        row![
-            ui::stat(format_size(storage.used), "Used by downloads", theme::TEXT),
-            ui::stat(free, "Free on the drive", theme::TEXT),
-            ui::stat(limit, "Download limit", theme::TEXT),
-        ]
-        .spacing(theme::S3),
-    ]
-    .spacing(theme::S3);
+    let mut space = column![].spacing(theme::S3);
     if let Some(limit) = storage.limit.filter(|l| *l > 0) {
         space = space.push(ui::bar(
             storage.used as f32 / limit as f32,
@@ -558,7 +525,6 @@ fn storage_view(app: &App) -> Element<'_, Msg> {
     }
     space = space.push(
         row![
-            ui::muted("Limit"),
             pick_list(options, Some(LimitOption(storage.limit)), Msg::Limit)
                 .text_size(theme::T_SMALL)
                 .padding([7, 12])
@@ -573,98 +539,143 @@ fn storage_view(app: &App) -> Element<'_, Msg> {
         .align_y(Center),
     );
 
-    let cleanup = ui::card(
-        row![
-            column![
-                text("Remove watched")
-                    .size(theme::T_BODY)
-                    .font(theme::MEDIUM),
-                ui::muted("Deletes the downloaded files Jellyfin has marked as watched."),
-            ]
-            .spacing(3)
-            .width(Fill),
-            ui::secondary("Remove watched", Msg::RemoveWatched),
-        ]
-        .spacing(theme::S3)
-        .align_y(Center),
-    );
-
     column![
-        ui::section(ui::heading("Folder"), folder),
-        ui::section(ui::heading("Space"), space),
-        ui::section(ui::heading("Clean up"), cleanup),
+        ui::setting_group(
+            "Folder",
+            Some("New downloads go here. Files you already downloaded stay where they are."),
+            folder,
+        ),
+        ui::setting_group(
+            "Limit",
+            Some("Downloads stop before they take more room than this."),
+            space
+        ),
+        ui::action_panel(
+            "Clean up",
+            "Deletes the downloaded files Jellyfin has marked as watched.",
+            ui::secondary("Remove watched", Msg::RemoveWatched),
+        ),
     ]
-    .spacing(theme::S5)
+    .spacing(theme::S4)
     .into()
 }
 
+/// Everything about downloads, for the settings: the queue while there is one, the files on
+/// this computer, and where they go.
 pub fn view(app: &App) -> Element<'_, Message> {
-    let state = &app.downloads;
-    let waiting = state
+    let downloads = &app.downloads.downloads;
+    let is_waiting = |d: &&Download| d.state != DownloadState::Done;
+    let queue = downloads.iter().any(|d| is_waiting(&d)).then(|| {
+        let all = if downloads.iter().any(|d| d.state.is_pending()) {
+            Some((Icon::Pause, "Pause all", Msg::PauseAll))
+        } else if downloads.iter().any(|d| d.state == DownloadState::Paused) {
+            Some((Icon::Play, "Continue all", Msg::ResumeAll))
+        } else {
+            None
+        };
+        let all = all.map(|(glyph, label, message)| {
+            ui::tool(glyph, label, Some(message), theme::secondary, theme::TEXT)
+        });
+        ui::panel("Queue", None, all, queue_view(app))
+    });
+    Element::from(
+        column![]
+            .push(app.downloads.storage.as_ref().map(numbers))
+            .push(queue)
+            .push(ui::setting_group(
+                "On this computer",
+                None,
+                downloaded_view(app),
+            ))
+            .push(storage(app))
+            .spacing(theme::S4),
+    )
+    .map(Message::Downloads)
+}
+
+/// The titles with a finished download.
+pub fn titles(app: &App) -> std::collections::HashSet<&str> {
+    app.downloads
+        .downloads
+        .iter()
+        .filter(|d| d.state == DownloadState::Done)
+        .map(|d| d.title_id.as_str())
+        .collect()
+}
+
+/// The downloads on their way, for the overview of the settings.
+pub fn running(app: &App) -> Option<Element<'_, Message>> {
+    let rows: Vec<Element<'_, Msg>> = app
+        .downloads
         .downloads
         .iter()
         .filter(|d| d.state != DownloadState::Done)
-        .count();
-    let pending = state.downloads.iter().any(|d| d.state.is_pending());
-    let paused = state
-        .downloads
-        .iter()
-        .any(|d| d.state == DownloadState::Paused);
-    let mut actions: Vec<Element<'_, Msg>> = Vec::new();
-    if pending {
-        actions.push(ui::tool(
-            Icon::Pause,
-            "Pause all",
-            Some(Msg::PauseAll),
-            theme::secondary,
-            theme::TEXT,
-        ));
-    } else if paused {
-        actions.push(ui::tool(
-            Icon::Play,
-            "Continue all",
-            Some(Msg::ResumeAll),
-            theme::secondary,
-            theme::TEXT,
-        ));
-    }
-    let queue_label = if waiting > 0 {
-        format!("Queue {waiting}")
-    } else {
-        "Queue".to_owned()
-    };
-    let tabs = ui::tabs(
-        [
-            ("Downloaded".to_owned(), Tab::Downloaded),
-            (queue_label, Tab::Queue),
-            ("Storage".to_owned(), Tab::Storage),
-        ]
-        .map(|(label, tab)| (label, state.tab == tab, Msg::Tab(tab))),
-        theme::TEXT,
-    );
-    let content = match state.tab {
-        Tab::Downloaded => downloaded_view(app),
-        Tab::Queue => queue_view(app),
-        Tab::Storage => storage_view(app),
-    };
-    let body = column![
-        library::tabs(app),
-        Element::from(ui::page_bar(tabs, actions)).map(Message::Downloads),
-        content.map(Message::Downloads),
-    ]
-    .spacing(theme::S5)
-    .padding(iced::Padding {
-        top: 0.0,
-        right: ui::PAGE_PADDING,
-        bottom: theme::S6,
-        left: ui::PAGE_PADDING,
-    });
-    body.into()
+        .take(3)
+        .map(|d| queue_row(d, app.now))
+        .collect();
+    (!rows.is_empty()).then(|| {
+        ui::panel(
+            "Downloads",
+            None,
+            Some(ui::view_all(Message::Settings(settings::Msg::Tab(
+                settings::Tab::Downloads,
+            )))),
+            Element::from(ui::divided(rows)).map(Message::Downloads),
+        )
+    })
 }
 
-/// Opens the Downloads page from somewhere else, e.g. a title page.
-pub fn show() -> Task<Message> {
-    Task::done(Message::Navigate(Page::Downloads))
+/// Where the downloads go and how full it is.
+pub fn storage_card(app: &App) -> Element<'_, Message> {
+    let content: Element<'_, Message> = match &app.downloads.storage {
+        None => ui::muted("Reading the folder…"),
+        Some(storage) => {
+            let free = storage
+                .free
+                .map(|free| ui::muted(format!("{} free", format_size(free))));
+            let share = storage.free.map(|free| {
+                let used = storage.used as f64;
+                ui::bar(
+                    (used / (used + free as f64).max(1.0)) as f32,
+                    theme::PRIMARY,
+                    6.0,
+                )
+            });
+            column![
+                ui::field_name("Downloads"),
+                row![
+                    text(storage.folder.display().to_string())
+                        .size(theme::T_LABEL)
+                        .font(theme::MONO)
+                        .color(theme::TEXT_2)
+                        .width(Fill),
+                ]
+                .push(free)
+                .spacing(theme::S3),
+            ]
+            .push(share)
+            .spacing(6)
+            .into()
+        }
+    };
+    ui::panel("Storage", None, None, content)
+}
+
+/// Bytes on this computer.
+pub fn used(app: &App) -> Option<u64> {
+    app.downloads.storage.as_ref().map(|storage| storage.used)
+}
+
+/// How many downloads are still to come.
+pub fn pending(app: &App) -> usize {
+    let waiting = app.downloads.downloads.iter();
+    waiting.filter(|d| d.state.is_pending()).count()
+}
+
+/// Opens the downloads from somewhere else, e.g. a title page.
+pub fn show(app: &mut App) -> Task<Message> {
+    app.settings.show(settings::Tab::Downloads);
+    Task::done(Message::Navigate(Page::Settings))
 }
 
 #[cfg(test)]

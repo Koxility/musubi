@@ -9,7 +9,7 @@ use crate::inner::Inner;
 pub(crate) async fn send(title: &str, body: &str) -> zbus::Result<()> {
     let bus = zbus::Connection::session().await?;
     let actions: [&str; 0] = [];
-    let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from("musubi"))]);
+    let hints = HashMap::from([("desktop-entry", zbus::Variant::from("musubi"))]);
     bus.call_method(
         Some("org.freedesktop.Notifications"),
         "/org/freedesktop/Notifications",

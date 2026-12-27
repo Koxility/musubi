@@ -646,6 +646,36 @@ impl Client {
         Ok(Self::shelf(items))
     }
 
+    /// When each series was watched last, from the `limit` episodes played most recently.
+    pub async fn series_played(
+        &self,
+        user_id: &str,
+        limit: u32,
+    ) -> Result<BTreeMap<String, String>> {
+        let page: PagedDto<ItemDto> = self
+            .get_json(
+                "Items",
+                &[
+                    ("userId", user_id.to_owned()),
+                    ("recursive", "true".to_owned()),
+                    ("includeItemTypes", "Episode".to_owned()),
+                    ("filters", "IsPlayed".to_owned()),
+                    ("enableUserData", "true".to_owned()),
+                    ("enableImages", "false".to_owned()),
+                    ("sortBy", "DatePlayed".to_owned()),
+                    ("sortOrder", "Descending".to_owned()),
+                    ("limit", limit.to_string()),
+                ],
+            )
+            .await?;
+        let mut series = BTreeMap::new();
+        for (id, played) in page.items.into_iter().filter_map(ItemDto::into_played) {
+            // Newest first, so the first one of a series counts.
+            series.entry(id).or_insert(played);
+        }
+        Ok(series)
+    }
+
     /// Series and movies in random order, only those with a backdrop.
     pub async fn featured(
         &self,

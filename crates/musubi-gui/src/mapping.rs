@@ -411,7 +411,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
 
 fn item_for<'a>(app: &'a App, id: &str) -> Option<&'a LibraryItem> {
     app.library
-        .rows
+        .everything
         .iter()
         .find(|r| r.item.id == id)
         .map(|r| &r.item)
@@ -548,6 +548,16 @@ fn unmatched_card<'a>(app: &'a App, item: &'a LibraryItem) -> Element<'a, Msg> {
     )
 }
 
+/// How many titles have a match that waits for the user.
+pub fn unsure_titles(app: &App) -> usize {
+    let mappings = app.mapping.mappings.iter();
+    mappings
+        .filter(|m| m.source == MappingSource::Guess)
+        .map(|m| m.jellyfin_id.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// Narrowest card of a matched title and of one without a match.
 const MATCHED_MIN: f32 = 620.0;
 const UNMATCHED_MIN: f32 = 400.0;
@@ -555,8 +565,9 @@ const UNMATCHED_MIN: f32 = 400.0;
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.mapping;
     let hint = "Titles are matched on their own. Unsure matches wait for you before they sync.";
-    let mut body = column![ui::page_bar(
-        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
+    let mut body = column![ui::page_header(
+        "Mapping",
+        Some(hint.to_owned()),
         vec![ui::tool(
             Icon::Sync,
             "Match again",
@@ -565,13 +576,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             theme::TEXT
         )],
     )]
-    .spacing(theme::S5)
-    .padding(iced::Padding {
-        top: 0.0,
-        right: ui::PAGE_PADDING,
-        bottom: theme::S6,
-        left: ui::PAGE_PADDING,
-    });
+    .spacing(theme::S5);
     if let Some((done, total)) = state.progress {
         body = body.push(
             row![
@@ -584,7 +589,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let unmatched: Vec<&LibraryItem> = app
         .library
-        .rows
+        .everything
         .iter()
         .filter(|r| r.mappings.is_empty())
         .map(|r| &r.item)
@@ -627,7 +632,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ui::heading_count("Matched titles", count),
         matched,
     ));
-    let page: Element<'_, Msg> = ui::scroll(body);
+    let page: Element<'_, Msg> = ui::beside_panel(body);
     page.map(Message::Mapping)
 }
 

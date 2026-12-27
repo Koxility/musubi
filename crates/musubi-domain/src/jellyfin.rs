@@ -59,6 +59,9 @@ pub struct ShelfItem {
     pub runtime_secs: Option<u64>,
     pub position_secs: u64,
     pub has_image: bool,
+    /// When it was played last, as `2026-12-26T20:15:00` in UTC. For the next episode of a
+    /// series, when the series was.
+    pub last_played: Option<String>,
 }
 
 impl ShelfItem {
@@ -101,6 +104,7 @@ impl From<LibraryItem> for ShelfItem {
             runtime_secs: item.runtime_secs,
             position_secs: item.position_secs,
             has_image: item.has_poster,
+            last_played: None,
         }
     }
 }

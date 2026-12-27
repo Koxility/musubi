@@ -18,7 +18,7 @@ const SHELF_PADDING: Padding = Padding {
     bottom: 0.0,
     left: ui::PAGE_PADDING,
 };
-const WIDE: (f32, f32) = (368.0, 207.0);
+const WIDE: (f32, f32) = (320.0, 180.0);
 const POSTER: (f32, f32) = (192.0, 288.0);
 /// Inset of the cards, so a picture that grows under the pointer is not cut off.
 const CARD_PADDING: f32 = 7.0;
@@ -422,8 +422,8 @@ fn page(app: &App) -> Element<'_, Msg> {
         items.iter().map(|i| poster_card(app, i)).collect()
     };
     let rows = [
-        ("Recently Added", "home-latest", &shelves.latest),
         ("Favorites", "home-favorites", &shelves.favorites),
+        ("Recently Added", "home-latest", &shelves.latest),
     ];
     let genres = genres
         .iter()

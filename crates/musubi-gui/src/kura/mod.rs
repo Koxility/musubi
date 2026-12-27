@@ -200,6 +200,56 @@ fn load_front(app: &App, force: bool) -> Task<Message> {
     Task::batch(tasks)
 }
 
+/// Reads the sites and their lists of titles, for the search over all of them.
+pub fn load_catalogs(app: &App) -> Task<Message> {
+    if app.auth.kura.is_none() {
+        return Task::none();
+    }
+    if app.kura.sites.is_empty() {
+        return load_sites(app);
+    }
+    let missing = app
+        .kura
+        .sites
+        .iter()
+        .filter(|site| !app.kura.catalogs.contains_key(site));
+    Task::batch(missing.map(|site| {
+        let (core, wanted, key) = (app.core.clone(), site.clone(), site.clone());
+        ask(
+            app,
+            async move { core.kura_catalog(&wanted).await },
+            move |r| Loaded::Catalog(key.clone(), r),
+        )
+    }))
+}
+
+/// The best titles for a search over all sites, taking turns between them.
+pub fn matching<'a>(app: &'a App, query: &str, limit: usize) -> Vec<&'a KuraTitle> {
+    let state = &app.kura;
+    let mut lists: Vec<_> = state
+        .sites
+        .iter()
+        .filter_map(|site| state.catalogs.get(site))
+        .map(|catalog| catalog.suggest(query, limit).into_iter())
+        .collect();
+    let mut found = Vec::new();
+    while found.len() < limit {
+        let before = found.len();
+        found.extend(lists.iter_mut().filter_map(Iterator::next));
+        if found.len() == before {
+            break;
+        }
+    }
+    found.truncate(limit);
+    found
+}
+
+/// Reads the pages of these titles, because the list of a site has no covers.
+pub fn look_up_titles(app: &App, titles: &[KuraTitle]) -> Task<Message> {
+    let keys = titles.iter().map(|t| (t.site.clone(), t.slug.clone()));
+    Task::batch(keys.map(|key| load_series(app, key)))
+}
+
 fn load_calendar(app: &App, force: bool) -> Task<Message> {
     let fresh = app
         .kura
@@ -302,6 +352,9 @@ fn loaded(app: &mut App, answer: Loaded) -> Task<Message> {
                 state.site = sites.first().cloned();
             }
             state.sites = sites;
+            if app.page == Page::Search {
+                return load_catalogs(app);
+            }
             if !known {
                 return load_front(app, false);
             }
@@ -526,6 +579,11 @@ fn page<'a>(header: Element<'a, Msg>, content: Element<'a, Msg>) -> Element<'a, 
         content,
     ]
     .into()
+}
+
+/// Covers of titles from any site, for the search.
+pub fn cards<'a>(app: &'a App, titles: Vec<&'a KuraTitle>) -> Element<'a, Msg> {
+    discover::grid(app, titles)
 }
 
 /// Content with cover grids. It hangs out by the inset of the cards, so that the covers line

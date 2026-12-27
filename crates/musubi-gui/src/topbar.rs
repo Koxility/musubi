@@ -1,71 +1,71 @@
-//! Navigation: one floating pill with everything in it, from the logo over the areas of the app
-//! to the account and its menu. Every page scrolls underneath. The pages of an area are tabs
-//! at the top of the page itself.
+//! Navigation: one floating pill in the measures of Pelagica's, from the logo over the areas of
+//! the app to the account and its menu. Every page scrolls underneath. The pages of an area
+//! are tabs at the top of the page itself.
 
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, rich_text, row, span, stack, text,
 };
-use iced::{Center, Color, Element, Fill, Padding, Rectangle, Size, Vector};
+use iced::{Center, Color, Element, Fill, Padding, Rectangle, Right, Size, Vector};
 
 use crate::app::{App, COMMIT, Message, Page, VERSION};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::motion::{self, Glass, Marker};
-use crate::{home, library, logo, theme, ui, whats_new};
+use crate::motion::{self, Glass};
+use crate::{home, library, settings, theme, ui, whats_new};
 
 /// Room a page leaves at the top, so its content starts below the bar.
-pub const HEIGHT: f32 = 84.0;
+pub const HEIGHT: f32 = 80.0;
 /// Gap between the window and the pill, and the height of the pill.
 const TOP: f32 = 12.0;
-const PILL: f32 = 52.0;
+const PILL: f32 = 44.0;
 /// Below this window width the areas show as icons only.
 const NAMED: f32 = 760.0;
-const MENU_WIDTH: f32 = 264.0;
-const AVATAR: f32 = 28.0;
-const NAME_MAX: usize = 14;
+const MENU_WIDTH: f32 = 248.0;
+/// The page counts as scrolled from here on, and the glass gets darker.
+const SCROLLED: f32 = 20.0;
 
-/// How dark the glass is over a large picture, over one without a blurred copy, and over
-/// anything else.
-const CLEAR: f32 = 0.38;
-const TINTED: f32 = 0.55;
-const DARK: f32 = 0.88;
+/// How dark the glass is over a picture, and once the page has moved. The first one counts
+/// in the shade at the top of the picture, which the blurred copy does not have.
+const CLEAR: f32 = 0.52;
+const MOVED: f32 = 0.6;
+/// The same where nothing can be blurred behind it: dark enough for the names to stay
+/// readable on whatever passes below.
+const CLEAR_SHARP: f32 = 0.3;
+const MOVED_SHARP: f32 = 0.86;
 
 /// An area of the app with the pages it holds. The first is the one the pill opens.
 struct Area {
     name: &'static str,
     icon: Icon,
-    cord: Color,
-    /// Width in the pill with and without the name.
-    width: f32,
+    /// Its pages are listed in a panel on the left instead of as tabs.
+    panel: bool,
     pages: &'static [(Page, &'static str, Icon)],
 }
 
-const ICON_WIDTH: f32 = 46.0;
-
-const AREAS: [Area; 4] = [
+const AREAS: [Area; 5] = [
     Area {
         name: "Home",
         icon: Icon::Home,
-        cord: theme::WATCH,
-        width: 98.0,
+        panel: false,
         pages: &[(Page::Home, "Home", Icon::Home)],
     },
     Area {
         name: "Library",
         icon: Icon::Library,
-        cord: theme::WATCH,
-        width: 106.0,
-        // Their tabs are the libraries themselves, see `library::tabs`.
-        pages: &[
-            (Page::Library, "All titles", Icon::Library),
-            (Page::Downloads, "Downloads", Icon::Download),
-        ],
+        panel: false,
+        // Its tabs are the libraries themselves, see `library::view`.
+        pages: &[(Page::Library, "Library", Icon::Library)],
+    },
+    Area {
+        name: "Search",
+        icon: Icon::Search,
+        panel: false,
+        pages: &[(Page::Search, "Search", Icon::Search)],
     },
     Area {
         name: "AniList",
         icon: Icon::List,
-        cord: theme::TRACK,
-        width: 104.0,
+        panel: true,
         pages: &[
             (Page::AniList, "Lists", Icon::List),
             (Page::Profile, "Profile", Icon::Profile),
@@ -75,11 +75,10 @@ const AREAS: [Area; 4] = [
     },
     Area {
         name: "Kura",
-        icon: Icon::Storehouse,
-        cord: theme::KURA,
-        width: 92.0,
+        icon: Icon::Kura,
+        panel: false,
         pages: &[
-            (Page::KuraDiscover, "Discover", Icon::Search),
+            (Page::KuraDiscover, "Discover", Icon::Sparkles),
             (Page::KuraCalendar, "Calendar", Icon::Calendar),
             (Page::KuraRequests, "Requests", Icon::Inbox),
         ],
@@ -91,37 +90,15 @@ impl Area {
         self.pages.iter().position(|(p, ..)| *p == page)
     }
 
-    fn holds(&self, page: Page) -> bool {
-        self.index(page).is_some()
-    }
-
     fn of(page: Page) -> Option<&'static Self> {
-        AREAS.iter().find(|area| area.holds(page))
-    }
-
-    fn width(&self, app: &App) -> f32 {
-        if app.size.width >= NAMED {
-            self.width
-        } else {
-            ICON_WIDTH
-        }
+        AREAS.iter().find(|area| area.index(page).is_some())
     }
 }
 
-fn areas(app: &App) -> impl Iterator<Item = &'static Area> {
-    let kura = app.auth.kura.is_some();
-    AREAS
-        .iter()
-        .filter(move |area| kura || !area.pages[0].0.needs_kura())
-}
-
-/// The tabs for the pages of the current area. Home and Settings have none, and the library
-/// brings its own.
+/// The tabs for the pages of the current area, if it has more than one and no panel on the
+/// left that lists them (`sidebar`).
 pub fn tabs(app: &App) -> Option<Element<'_, Message>> {
-    let area = Area::of(app.page).filter(|area| area.pages.len() > 1)?;
-    if area.holds(Page::Library) {
-        return None;
-    }
+    let area = Area::of(app.page).filter(|area| area.pages.len() > 1 && !area.panel)?;
     let items = area.pages.iter().map(|(page, name, icon)| {
         (
             *icon,
@@ -133,24 +110,14 @@ pub fn tabs(app: &App) -> Option<Element<'_, Message>> {
     Some(ui::page_tabs(items, area.index(app.previous)))
 }
 
-fn account_name(app: &App) -> &str {
-    app.auth
-        .jellyfin_user
-        .as_deref()
-        .or(app.auth.anilist_user.as_deref())
-        .unwrap_or("Account")
-}
-
-/// Width of the account button. It is fixed, so the menu can line up with the pill.
-fn account_width(app: &App) -> f32 {
-    let letters = account_name(app).chars().count().min(NAME_MAX);
-    AVATAR + 56.0 + letters as f32 * 9.0
-}
-
 /// The user with the picture from Jellyfin. It opens the menu.
 fn account(app: &App) -> Element<'_, Message> {
-    let name = account_name(app);
-    let key = app.auth.jellyfin_user.as_deref().map(|user| {
+    const AVATAR: f32 = 24.0;
+    let user = app.auth.jellyfin_user.as_deref();
+    let name = user
+        .or(app.auth.anilist_user.as_deref())
+        .unwrap_or("Account");
+    let key = user.map(|user| {
         let server = app.auth.jellyfin_url.as_deref().unwrap_or_default();
         ImageKey::Avatar(format!("{user}@{server}"))
     });
@@ -164,44 +131,32 @@ fn account(app: &App) -> Element<'_, Message> {
     let dot = news.map(|color| {
         container(
             container(Space::new())
-                .width(9)
-                .height(9)
+                .width(8)
+                .height(8)
                 .style(theme::solid(color, theme::PILL)),
         )
         .align_right(AVATAR)
     });
-    let active = app.menu || app.page == Page::Settings;
     button(
         row![
             stack![picture].push(dot),
-            text(ui::ellipsize(name, NAME_MAX))
+            text(ui::ellipsize(name, 16))
                 .size(theme::T_BODY)
-                .font(theme::MEDIUM)
-                .wrapping(text::Wrapping::None)
-                .width(Fill),
-            ui::icon(Icon::ChevronDown, 14.0, theme::TEXT_3),
+                .font(theme::MEDIUM),
+            ui::icon(Icon::ChevronDown, 14.0, theme::alpha(theme::TEXT, 0.5)),
         ]
         .spacing(theme::S2)
         .align_y(Center),
     )
-    .width(account_width(app))
-    .padding([5.0, 10.0])
-    .style(theme::account(active))
+    .height(ITEM)
+    .padding([4.0, theme::S2])
+    .style(theme::bar_item)
     .on_press(Message::ToggleMenu)
     .into()
 }
 
-const LOGO: f32 = 32.0;
-const GAP: f32 = theme::S1;
-const EDGE: f32 = theme::S2;
-
-/// Width of the whole pill, from the fixed widths of its parts.
-fn width(app: &App) -> f32 {
-    let parts: Vec<f32> = areas(app).map(|area| area.width(app)).collect();
-    // One gap after each area, one after the logo.
-    let gaps = GAP * (parts.len() as f32 + 1.0);
-    2.0 * EDGE + LOGO + theme::S1 + gaps + parts.iter().sum::<f32>() + account_width(app)
-}
+/// Height of an entry.
+const ITEM: f32 = 32.0;
 
 /// The glass of the pill for what lies behind it.
 fn surface(app: &App) -> Glass {
@@ -211,87 +166,82 @@ fn surface(app: &App) -> Glass {
         width: app.size.width,
         height,
     };
-    let behind = if let Some(detail) = app.shown_detail() {
-        detail.item.has_backdrop.then(|| {
-            (
-                detail.item.id.as_str(),
-                window(library::BACKDROP_HEIGHT, app.scroll_of(ui::DETAIL_SCROLL)),
-            )
-        })
-    } else if app.page == Page::Home {
+    let scrolled = app.scroll_of(if app.shown_detail().is_some() {
+        ui::DETAIL_SCROLL
+    } else {
+        ui::PAGE_SCROLL
+    });
+    let picture = if let Some(detail) = app.shown_detail() {
+        detail
+            .item
+            .has_backdrop
+            .then_some((detail.item.id.as_str(), library::BACKDROP_HEIGHT))
+    } else if app.page == Page::Home && !home::shows_clip(app) {
         home::banner_picture(app)
-            .map(|(id, height)| (id, window(height, app.scroll_of(ui::PAGE_SCROLL))))
     } else {
         None
     };
-    // Once the picture has scrolled away or faded out below the bar, the glass is dark.
-    let behind = behind.filter(|(_, area)| area.y + area.height * 0.7 > TOP + PILL);
-    let Some((id, area)) = behind else {
-        return Glass {
-            tint: if app.runs_under_bar() && app.scroll_of(ui::PAGE_SCROLL) < PILL {
-                TINTED
-            } else {
-                DARK
-            },
-            frost: None,
-            area: Rectangle::with_size(Size::ZERO),
-        };
+    // Once the picture has scrolled away or faded out below the bar, nothing is left to blur.
+    let frost = picture
+        .map(|(id, height)| (id, window(height, scrolled)))
+        .filter(|(_, area)| area.y + area.height * 0.7 > TOP + PILL)
+        .and_then(|(id, area)| {
+            let frost = app.images.get(&ImageKey::Frost(id.to_owned()))?;
+            Some((frost.clone(), area))
+        });
+    let clear = app.runs_under_bar() && scrolled <= SCROLLED;
+    let (tint, frost, area) = match frost {
+        Some((frost, area)) => (if clear { CLEAR } else { MOVED }, Some(frost), area),
+        None => (
+            if clear { CLEAR_SHARP } else { MOVED_SHARP },
+            None,
+            Rectangle::with_size(Size::ZERO),
+        ),
     };
-    let frost = app
-        .images
-        .get(&ImageKey::Frost(id.to_owned()))
-        .filter(|_| !home::shows_clip(app))
-        .cloned();
-    Glass {
-        tint: if frost.is_some() { CLEAR } else { TINTED },
-        frost,
-        area,
-    }
+    Glass { tint, frost, area }
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
+/// What lies on the glass.
+fn entries(app: &App) -> Element<'_, Message> {
     let named = app.size.width >= NAMED;
-    let home = button(logo::mark(LOGO))
+    let home = button(container(ui::icon(Icon::Knot, 22.0, theme::TEXT)).center(24))
         .padding(0)
         .style(theme::bare)
         .on_press(Message::Navigate(Page::Home));
-    let active = areas(app).position(|area| area.holds(app.page));
-    let previous = areas(app).position(|area| area.holds(app.previous));
-    let items = areas(app).map(|area| {
-        let active = area.holds(app.page);
-        let tint = if active { area.cord } else { theme::TEXT_2 };
-        let label = named.then(|| text(area.name).size(theme::T_BODY).font(theme::MEDIUM));
-        button(
-            row![ui::icon(area.icon, 17.0, tint)]
-                .push(label)
-                .spacing(theme::S2)
-                .align_y(Center),
-        )
-        .width(area.width(app))
-        .padding([8.0, 14.0])
-        .style(theme::pill_item(active))
-        .on_press(Message::Navigate(area.pages[0].0))
-        .into()
-    });
-    let items = motion::marked(
-        row(items).spacing(GAP),
-        Marker {
-            on: active,
-            from: previous,
-            fill: theme::alpha(theme::TEXT, 0.13),
-            radius: theme::PILL,
-        },
-    );
-    let pill = container(
-        row![home, Space::new().width(theme::S1), items, account(app)]
-            .spacing(GAP)
+    let kura = app.auth.kura.is_some();
+    let areas = AREAS
+        .iter()
+        .filter(|area| kura || !area.pages[0].0.needs_kura())
+        .map(|area| {
+            let label = named.then(|| text(area.name).size(theme::T_BODY).font(theme::MEDIUM));
+            button(
+                container(
+                    row![ui::icon(area.icon, 16.0, theme::TEXT)]
+                        .push(label)
+                        .spacing(6)
+                        .align_y(Center),
+                )
+                .center_y(Fill),
+            )
+            .height(ITEM)
+            .padding([0.0, 10.0])
+            .style(theme::bar_item)
+            .on_press(Message::Navigate(area.pages[0].0))
+            .into()
+        });
+    container(
+        row![home, row(areas).spacing(2), account(app)]
+            .spacing(theme::S2)
             .align_y(Center),
     )
-    .width(width(app))
     .height(PILL)
-    .padding([0.0, EDGE])
-    .align_y(Center);
-    container(motion::glass(pill, surface(app)))
+    .padding([0.0, theme::S4])
+    .align_y(Center)
+    .into()
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    container(motion::glass(entries(app), surface(app)))
         .center_x(Fill)
         .padding(iced::padding::top(TOP))
         .into()
@@ -372,7 +322,7 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
             Icon::Download,
             theme::INFO,
             format!("Update to {version}"),
-            Message::Navigate(Page::Settings),
+            Message::Settings(settings::Msg::Tab(settings::Tab::Overview)),
         )
     });
     let matching = app.mapping.progress().map(|(done, total)| {
@@ -416,12 +366,17 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     .style(theme::dialog);
     let outside =
         opaque(mouse_area(Space::new().width(Fill).height(Fill)).on_press(Message::ToggleMenu));
-    let right = (app.size.width + width(app)) / 2.0;
-    let placed = container(motion::pop(opaque(card), Vector::new(0.0, -14.0))).padding(Padding {
-        top: TOP + PILL + theme::S2,
-        right: 0.0,
-        bottom: 0.0,
-        left: (right - MENU_WIDTH).max(theme::S2),
+    // The entries once more on top, so the card lines up with the pill whatever its width.
+    let card = motion::pop(opaque(card), Vector::new(0.0, -14.0));
+    let placed = container(
+        column![entries(app), card]
+            .spacing(theme::S1)
+            .align_x(Right),
+    )
+    .center_x(Fill)
+    .padding(Padding {
+        top: TOP,
+        ..Padding::ZERO
     });
     Some(stack![outside, placed].into())
 }
@@ -433,7 +388,10 @@ mod tests {
     #[test]
     fn every_page_but_settings_belongs_to_one_area() {
         for (page, _) in crate::app::NAVIGATION {
-            let areas = AREAS.iter().filter(|area| area.holds(page)).count();
+            let areas = AREAS
+                .iter()
+                .filter(|area| area.index(page).is_some())
+                .count();
             assert_eq!(areas, usize::from(page != Page::Settings), "{page:?}");
         }
     }

@@ -1,10 +1,10 @@
 //! Abgleich zwischen Jellyfin und AniList mit Vorschau.
 
-use iced::widget::{column, container, responsive, row, text};
+use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::{OutboxItem, SyncDirection, SyncLogEntry, SyncReport, SyncRow};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{theme, ui};
@@ -162,54 +162,28 @@ fn diff_row<'a>(app: &'a App, index: usize, row_data: &'a SyncRow) -> Element<'a
         row(choices).spacing(theme::S2),
     ]
     .spacing(theme::S3)
-    .padding([theme::S2, theme::S2])
+    .padding([theme::S2, 0.0])
     .align_y(Center)
     .into()
 }
 
-fn when(timestamp: i64) -> String {
-    chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|t| t.with_timezone(&chrono::Local).format("%F %R").to_string())
-        .unwrap_or_default()
-}
-
-fn group<'a>(rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(ui::divided(rows))
-        .padding([theme::S1, theme::S2])
-        .width(Fill)
-        .style(theme::surface)
-        .into()
-}
-
-/// From this width on, the history stands beside the differences.
-const TWO_COLUMNS: f32 = 1100.0;
-
 fn differences(app: &App) -> Element<'_, Msg> {
     let state = &app.sync;
-    let note = |content: Element<'static, Msg>| {
-        container(content)
-            .padding(theme::S4)
-            .width(Fill)
-            .style(theme::surface)
-            .into()
-    };
     let content: Element<'_, Msg> = if !state.rows.is_empty() {
         let rows = state.rows.iter().enumerate();
-        group(rows.map(|(i, r)| diff_row(app, i, r)).collect())
+        ui::divided(rows.map(|(i, r)| diff_row(app, i, r)).collect()).into()
     } else if state.busy {
-        note(ui::muted("Comparing Jellyfin and AniList…"))
+        ui::muted("Comparing Jellyfin and AniList…")
     } else {
-        note(
-            row![
-                ui::icon(Icon::Knot, 20.0, theme::TRACK),
-                text("Jellyfin and AniList agree.").size(theme::T_BODY),
-            ]
-            .spacing(theme::S3)
-            .align_y(Center)
-            .into(),
-        )
+        row![
+            ui::icon(Icon::Knot, 20.0, theme::TRACK),
+            text("Jellyfin and AniList agree.").size(theme::T_BODY),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center)
+        .into()
     };
-    ui::section(ui::heading_count("Differences", state.rows.len()), content)
+    ui::panel("Differences", None, None, content)
 }
 
 /// Changes that AniList has not taken yet.
@@ -234,57 +208,72 @@ fn waiting(state: &State) -> Option<Element<'_, Msg>> {
             .spacing(2),
         ]
         .spacing(theme::S3)
-        .padding([theme::S2, theme::S2])
+        .padding([theme::S2, 0.0])
         .align_y(Center)
         .into()
     });
-    let heading = row![
-        ui::heading_count("Waiting to be sent", state.pending.len()),
-        ui::spacer(),
-        ui::quiet("Retry now", Msg::Flush)
-    ]
-    .align_y(Center);
-    Some(ui::section(heading.into(), group(rows.collect())))
+    Some(ui::panel(
+        "Waiting to be sent",
+        None,
+        Some(ui::quiet("Retry now", Msg::Flush)),
+        ui::divided(rows.collect()),
+    ))
 }
 
-fn history(state: &State) -> Element<'_, Msg> {
-    let rows = state.log.iter().map(|entry| {
+/// The latest `limit` changes that went from one service to the other.
+fn history<'a, M: 'a>(app: &'a App, limit: usize) -> Element<'a, M> {
+    if app.sync.log.is_empty() {
+        return ui::muted("Nothing synced yet.");
+    }
+    let rows = app.sync.log.iter().take(limit).map(|entry| {
         let (glyph, color, words) = if entry.ok {
             (Icon::Check, theme::OK, theme::TEXT)
         } else {
             (Icon::Close, theme::BAD, theme::BAD)
         };
         row![
-            ui::icon(glyph, 14.0, color),
+            container(ui::icon(glyph, 14.0, color))
+                .center(28)
+                .style(theme::solid(theme::HOVER, theme::PILL)),
             column![
                 text(ui::ellipsize(&entry.message, 110))
-                    .size(theme::T_SMALL)
+                    .size(theme::T_BODY)
                     .color(words),
-                text(when(entry.at))
+                text(ui::ago(app.now, entry.at))
                     .size(theme::T_LABEL)
-                    .color(theme::TEXT_3),
+                    .color(theme::TEXT_2),
             ]
-            .spacing(2)
             .width(Fill),
         ]
         .spacing(theme::S3)
-        .padding([7.0, theme::S2])
-        .align_y(Center)
         .into()
     });
-    let content = if state.log.is_empty() {
-        ui::card(ui::muted("Nothing synced yet."))
-    } else {
-        group(rows.collect())
-    };
-    ui::section(ui::heading("History"), content)
+    column(rows).spacing(theme::S3).into()
+}
+
+/// The latest changes as a card for an overview.
+pub fn recent(app: &App) -> Element<'_, Message> {
+    ui::panel(
+        "Recent activity",
+        None,
+        Some(ui::view_all(Message::Navigate(Page::Sync))),
+        history(app, 6),
+    )
+}
+
+impl State {
+    /// How many titles differ between the services.
+    pub fn open(&self) -> usize {
+        self.rows.len()
+    }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let state = &app.sync;
     let hint = "Where Jellyfin and AniList differ, choose which side is right.";
-    let bar = ui::page_bar(
-        container(ui::muted(hint)).padding(iced::padding::bottom(theme::S4)),
+    let bar = ui::page_header(
+        "Sync",
+        Some(hint.to_owned()),
         vec![
             ui::tool(
                 Icon::Sync,
@@ -302,30 +291,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
             ),
         ],
     );
-    let content = responsive(move |size| {
-        let now = column![differences(app)]
-            .push(waiting(state))
-            .spacing(theme::S5);
-        if size.width >= TWO_COLUMNS {
-            row![
-                now.width(iced::FillPortion(2)),
-                container(history(state)).width(Fill)
-            ]
-            .spacing(theme::S5)
-            .into()
-        } else {
-            column![now, history(state)].spacing(theme::S5).into()
-        }
-    })
-    .height(iced::Shrink);
-    let body = column![bar, content]
-        .spacing(theme::S5)
-        .padding(iced::Padding {
-            top: 0.0,
-            right: ui::PAGE_PADDING,
-            bottom: theme::S6,
-            left: ui::PAGE_PADDING,
-        });
-    let page: Element<'_, Msg> = body.into();
+    let body = column![bar, differences(app)]
+        .push(waiting(state))
+        .push(ui::panel("History", None, None, history(app, usize::MAX)))
+        .spacing(theme::S4);
+    let page: Element<'_, Msg> = ui::beside_panel(body);
     page.map(Message::Sync)
 }

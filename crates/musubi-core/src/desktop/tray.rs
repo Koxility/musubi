@@ -4,7 +4,7 @@ use std::sync::Weak;
 use std::sync::atomic::Ordering;
 
 use ksni::menu::StandardItem;
-use ksni::{MenuItem, OfflineReason, ToolTip, TrayMethods};
+use ksni::{MenuItem, ToolTip, TrayMethods};
 
 use crate::inner::Inner;
 use crate::{Core, CoreEvent};
@@ -76,7 +76,7 @@ impl ksni::Tray for Tray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         self.emit(CoreEvent::ShowWindow);
     }
 
@@ -84,7 +84,7 @@ impl ksni::Tray for Tray {
         let item = |label: &str, event: CoreEvent| {
             StandardItem {
                 label: label.to_owned(),
-                activate: Box::new(move |tray: &mut Self| tray.emit(event.clone())),
+                activate: Box::new(move |tray: &mut Self, _token| tray.emit(event.clone())),
                 ..StandardItem::default()
             }
             .into()
@@ -96,11 +96,11 @@ impl ksni::Tray for Tray {
         ]
     }
 
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         self.shown(true);
     }
 
-    fn watcher_offline(&self, _: OfflineReason) -> bool {
+    fn tray_unavailable(&self, _: ksni::Error) -> bool {
         self.shown(false);
         // It comes back when the panel restarts, or appears after an autostart.
         true

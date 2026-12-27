@@ -1,6 +1,6 @@
 //! Widget styles, built from the values in [`super::tokens`] and nothing else.
 //!
-//! The look follows Kura: flat surfaces one step apart, hairline borders, no brand colour.
+//! The look follows Pelagica: flat surfaces one step apart, white hairlines, no brand colour.
 //! A primary action is light text on a dark page turned around; everything else is
 //! outlined or bare. The cord colours only appear where a style takes one as a parameter
 //! or marks watching or tracking itself.
@@ -9,7 +9,7 @@ use iced::overlay::menu;
 use iced::widget::{
     button, container, pick_list, progress_bar, scrollable, slider, text_input, toggler,
 };
-use iced::{Background, Border, Color, Gradient, Radians, Shadow, Theme, Vector, gradient};
+use iced::{Background, Border, Color, Gradient, Radians, Shadow, Theme, Vector, border, gradient};
 
 use super::tokens::*;
 
@@ -44,19 +44,50 @@ fn floating() -> Shadow {
 
 // Surfaces ------------------------------------------------------------------------------
 
-/// Quiet surface for groups of rows.
+/// Card for what belongs together: no fill of its own, only a hairline around it.
 pub fn surface(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SURFACE.into()),
-        border: outlined(LINE, RADIUS),
+        background: Some(BG.into()),
+        border: outlined(LINE, R_CARD),
         ..container::Style::default()
+    }
+}
+
+/// The panel with the pages of an area.
+pub fn side_panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG.into()),
+        border: outlined(LINE, R_CARD + S2),
+        ..container::Style::default()
+    }
+}
+
+/// Entry of that panel. The mark behind the active one is drawn by the panel.
+pub fn side_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(Color::TRANSPARENT, TEXT, rounded(R_CARD)),
+        (_, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.05), TEXT, rounded(R_CARD))
+        }
+        _ => flat(Color::TRANSPARENT, TEXT_2, rounded(R_CARD)),
+    }
+}
+
+/// One of a few large choices side by side.
+pub fn choice(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| match (active, status) {
+        (true, _) => flat(HOVER, TEXT, outlined(TEXT, R_CHOICE)),
+        (_, button::Status::Hovered | button::Status::Pressed) => {
+            flat(alpha(TEXT, 0.05), TEXT, outlined(LINE, R_CHOICE))
+        }
+        _ => flat(Color::TRANSPARENT, TEXT, outlined(LINE, R_CHOICE)),
     }
 }
 
 /// Surface inside a surface, e.g. key figures.
 pub fn inset(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(HOVER.into()),
+        background: Some(alpha(TEXT, 0.05).into()),
         border: rounded(RADIUS),
         ..container::Style::default()
     }
@@ -83,7 +114,7 @@ pub fn pill_track(_: &Theme) -> container::Style {
 pub fn tab_track(_: &Theme) -> container::Style {
     container::Style {
         background: Some(HOVER.into()),
-        border: rounded(RADIUS + 3.0),
+        border: rounded(R_PANEL),
         ..container::Style::default()
     }
 }
@@ -102,8 +133,8 @@ pub fn tab_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 /// Count of unwatched episodes on a poster.
 pub fn count(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(alpha(BG, 0.78).into()),
-        text_color: Some(TEXT),
+        background: Some(alpha(Color::BLACK, 0.7).into()),
+        text_color: Some(Color::WHITE),
         border: rounded(PILL),
         ..container::Style::default()
     }
@@ -111,51 +142,35 @@ pub fn count(_: &Theme) -> container::Style {
 
 /// Second action on a large picture.
 pub fn over_picture(_: &Theme, status: button::Status) -> button::Style {
-    let (fill, line) = match status {
-        button::Status::Hovered | button::Status::Pressed => (0.16, 0.3),
-        _ => (0.07, 0.16),
+    let fill = match status {
+        button::Status::Hovered | button::Status::Pressed => 0.16,
+        _ => 0.06,
     };
     flat(
-        mix(alpha(BG, 0.55), alpha(TEXT, 0.55), fill),
+        mix(alpha(BG, 0.6), alpha(TEXT, 0.6), fill),
         TEXT,
-        outlined(alpha(TEXT, line), RADIUS),
+        outlined(INPUT_LINE, RADIUS),
     )
 }
 
-/// Choice in the bar at the top. The mark behind the active one is drawn by the bar.
-pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| match (active, status) {
-        (true, _) => flat(Color::TRANSPARENT, TEXT, rounded(PILL)),
-        (false, button::Status::Hovered | button::Status::Pressed) => {
-            flat(alpha(TEXT, 0.06), TEXT, rounded(PILL))
+/// Entry in the bar at the top. Like in Pelagica, none of them is marked as the current one.
+pub fn bar_item(_: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            flat(alpha(TEXT, 0.1), TEXT, rounded(RADIUS))
         }
-        _ => flat(Color::TRANSPARENT, alpha(TEXT, 0.74), rounded(PILL)),
+        _ => flat(Color::TRANSPARENT, TEXT, rounded(RADIUS)),
     }
 }
 
 /// Fades the top of a picture into the page, so the bar stays readable on it.
 pub fn hero_top(_: &Theme) -> container::Style {
-    vertical(&[
-        (0.0, alpha(BG, 0.72)),
-        (0.45, alpha(BG, 0.25)),
-        (1.0, alpha(BG, 0.0)),
-    ])
+    vertical(&[(0.0, alpha(BG, 0.7)), (1.0, alpha(BG, 0.0))])
 }
 
 /// A picture that is a button.
 pub fn bare(_: &Theme, _: button::Status) -> button::Style {
     flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
-}
-
-/// The account in the bar. It marks itself, because it is not one of the areas.
-pub fn account(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        if active {
-            flat(alpha(TEXT, 0.13), TEXT, rounded(PILL))
-        } else {
-            pill_item(false)(theme, status)
-        }
-    }
 }
 
 /// Small mark on a picture, e.g. a runtime.
@@ -345,20 +360,14 @@ pub fn hero_fade(_: &Theme) -> container::Style {
 /// Fades only the lower part of the Home hero into the page, so the picture itself stays
 /// clear and the text at the bottom stays readable.
 pub fn hero_floor(_: &Theme) -> container::Style {
-    vertical(&[
-        (0.0, alpha(BG, 0.18)),
-        (0.4, alpha(BG, 0.06)),
-        (0.68, alpha(BG, 0.52)),
-        (0.9, alpha(BG, 0.94)),
-        (1.0, BG),
-    ])
+    vertical(&[(0.0, alpha(BG, 0.0)), (0.33, alpha(BG, 0.0)), (1.0, BG)])
 }
 
 /// Darkens the left side of a backdrop, so text on it stays readable.
 pub fn hero_side(_: &Theme) -> container::Style {
     let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
-        .add_stop(0.0, alpha(BG, 0.86))
-        .add_stop(0.55, alpha(BG, 0.35))
+        .add_stop(0.0, alpha(BG, 0.7))
+        .add_stop(0.5, alpha(BG, 0.7))
         .add_stop(1.0, alpha(BG, 0.0));
     container::Style {
         background: Some(Background::Gradient(Gradient::Linear(linear))),
@@ -425,11 +434,11 @@ fn inverted(status: button::Status, radius: f32) -> button::Style {
             outlined(Color::TRANSPARENT, radius),
         ),
         button::Status::Hovered | button::Status::Pressed => flat(
-            mix(TEXT, BG, 0.14),
+            mix(PRIMARY, BG, 0.1),
             BG,
-            outlined(mix(TEXT, BG, 0.14), radius),
+            outlined(mix(PRIMARY, BG, 0.1), radius),
         ),
-        button::Status::Active => flat(TEXT, BG, outlined(TEXT, radius)),
+        button::Status::Active => flat(PRIMARY, BG, outlined(PRIMARY, radius)),
     }
 }
 
@@ -439,12 +448,21 @@ pub fn primary(_: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
-    let border = outlined(LINE, RADIUS);
+    let border = outlined(INPUT_LINE, RADIUS);
     match status {
-        button::Status::Hovered | button::Status::Pressed => flat(HOVER, TEXT, border),
-        button::Status::Disabled => flat(Color::TRANSPARENT, alpha(TEXT, DISABLED), border),
-        button::Status::Active => flat(Color::TRANSPARENT, TEXT, border),
+        button::Status::Hovered | button::Status::Pressed => flat(alpha(TEXT, 0.08), TEXT, border),
+        button::Status::Disabled => flat(INPUT, alpha(TEXT, DISABLED), border),
+        button::Status::Active => flat(INPUT, TEXT, border),
     }
+}
+
+/// Text that leads somewhere.
+pub fn link(_: &Theme, status: button::Status) -> button::Style {
+    let color = match status {
+        button::Status::Hovered | button::Status::Pressed => TEXT,
+        _ => TEXT_2,
+    };
+    flat(Color::TRANSPARENT, color, rounded(0.0))
 }
 
 /// Unobtrusive action without a surface.
@@ -512,18 +530,6 @@ pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
-/// Tab. `ui::tabs` draws the underline.
-pub fn tab(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let color = match (active, status) {
-            (true, _) => TEXT,
-            (false, button::Status::Hovered | button::Status::Pressed) => TEXT,
-            _ => TEXT_2,
-        };
-        flat(Color::TRANSPARENT, color, rounded(0.0))
-    }
-}
-
 /// Choice chip, e.g. a filter. The active one carries its cord colour on the edge.
 pub fn chip(active: bool, cord: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match (active, status) {
@@ -587,11 +593,6 @@ pub fn play_overlay(_: &Theme, status: button::Status) -> button::Style {
     inverted(status, PILL)
 }
 
-/// Main action with an icon on backdrops.
-pub fn primary_pill(_: &Theme, status: button::Status) -> button::Style {
-    inverted(status, PILL)
-}
-
 /// Icon button on the normal background, e.g. on the detail page.
 pub fn ghost_button(_: &Theme, status: button::Status) -> button::Style {
     let border = outlined(LINE, PILL);
@@ -637,14 +638,36 @@ pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
     }
 }
 
+/// The left half of a pick list and a button that belong together.
+pub fn pick_left(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let style = pick(theme, status);
+    pick_list::Style {
+        border: style.border.rounded(border::left(RADIUS)),
+        ..style
+    }
+}
+
+/// The right half.
+pub fn option_right(theme: &Theme, status: button::Status) -> button::Style {
+    let style = secondary(theme, status);
+    button::Style {
+        border: style.border.rounded(border::right(RADIUS)),
+        ..style
+    }
+}
+
 /// A button that looks like a pick list, for the options next to one.
 pub fn option(lit: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let border = match (lit, status) {
-            (true, _) | (_, button::Status::Hovered | button::Status::Pressed) => TEXT_3,
-            _ => LINE,
-        };
-        flat(SURFACE, TEXT, outlined(border, RADIUS))
+    move |theme, status| {
+        let plain = secondary(theme, status);
+        if lit {
+            button::Style {
+                background: Some(alpha(TEXT, 0.12).into()),
+                ..plain
+            }
+        } else {
+            plain
+        }
     }
 }
 
@@ -653,10 +676,10 @@ pub fn option(lit: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     let border = match status {
         text_input::Status::Focused { .. } | text_input::Status::Hovered => TEXT_3,
-        _ => LINE,
+        _ => INPUT_LINE,
     };
     text_input::Style {
-        background: SURFACE.into(),
+        background: INPUT.into(),
         border: outlined(border, RADIUS),
         icon: TEXT_2,
         placeholder: TEXT_3,
@@ -677,22 +700,22 @@ pub fn bare_input(theme: &Theme, status: text_input::Status) -> text_input::Styl
 /// Frame of the large search field.
 pub fn search_field(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SURFACE.into()),
-        border: outlined(alpha(KURA, 0.45), R_PANEL),
+        background: Some(INPUT.into()),
+        border: outlined(INPUT_LINE, R_PANEL),
         ..container::Style::default()
     }
 }
 
 pub fn pick(_: &Theme, status: pick_list::Status) -> pick_list::Style {
     let border = match status {
-        pick_list::Status::Active => LINE,
+        pick_list::Status::Active => INPUT_LINE,
         pick_list::Status::Hovered | pick_list::Status::Opened { .. } => TEXT_3,
     };
     pick_list::Style {
         text_color: TEXT,
         placeholder_color: TEXT_3,
         handle_color: TEXT_2,
-        background: SURFACE.into(),
+        background: INPUT.into(),
         border: outlined(border, RADIUS),
     }
 }
@@ -715,16 +738,16 @@ pub fn toggle(_: &Theme, status: toggler::Status) -> toggler::Style {
         toggler::Status::Disabled { is_toggled } => (is_toggled, false),
     };
     let background = match (on, hovered) {
-        (true, false) => TEXT,
-        (true, true) => mix(TEXT, BG, 0.14),
-        (false, false) => LINE,
-        (false, true) => mix(LINE, TEXT, 0.12),
+        (true, false) => PRIMARY,
+        (true, true) => mix(PRIMARY, BG, 0.14),
+        (false, false) => mix(HOVER, TEXT, 0.06),
+        (false, true) => mix(HOVER, TEXT, 0.16),
     };
     toggler::Style {
         background: background.into(),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
-        foreground: if on { BG } else { TEXT_2 }.into(),
+        foreground: if on { BG } else { TEXT }.into(),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(TEXT),

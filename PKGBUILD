@@ -7,12 +7,12 @@
 # There is no source array: every step works in $startdir, the repository itself.
 
 pkgname=musubi
-pkgver=0.10.0
+pkgver=0.10.1
 pkgrel=1
 pkgdesc='Stream anime from Jellyfin and keep your AniList in sync'
 arch=('x86_64')
 url='https://github.com/Koxility/musubi'
-license=('MIT' 'OFL-1.1')
+license=('MIT' 'OFL-1.1' 'ISC')
 depends=(
   'gcc-libs'
   'glibc'
@@ -66,7 +66,8 @@ package() {
   install -Dm644 packaging/musubi.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 packaging/musubi.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
-  # The binary embeds fonts under the OFL; which ones differs between versions.
+  # The binary embeds fonts under the OFL and icons under the ISC licence.
   install -Dm644 LICENSE crates/musubi-gui/fonts/*-OFL.txt \
+    crates/musubi-gui/icons/Lucide-LICENSE.txt \
     -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

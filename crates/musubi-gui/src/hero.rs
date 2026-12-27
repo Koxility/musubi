@@ -26,8 +26,10 @@ pub const OVERHANG: f32 = 170.0;
 const SHARE: f32 = 0.78;
 const MIN: f32 = 420.0;
 /// Room for the lettering of a title.
-const LETTERING: Size = Size::new(560.0, 230.0);
-const TEXT_WIDTH: f32 = 700.0;
+const LETTERING: Size = Size::new(620.0, 250.0);
+const TEXT_WIDTH: f32 = 620.0;
+/// Height of the buttons.
+const BUTTON: f32 = 40.0;
 /// The text comes in by parts, this many.
 const PARTS: usize = 6;
 
@@ -381,7 +383,7 @@ fn facts<'a>(featured: &Featured, opacity: f32) -> Element<'a, home::Msg> {
     if let Some(rating) = item.community_rating {
         line = line.push(
             row![
-                ui::icon(Icon::Star, 15.0, theme::alpha(theme::WARN, opacity)),
+                ui::icon(Icon::Star, 15.0, color),
                 text(format!("{rating:.1}"))
                     .size(theme::T_CARD)
                     .color(color),
@@ -411,7 +413,7 @@ fn genres<'a>(featured: &Featured, opacity: f32) -> Element<'a, home::Msg> {
 /// A square button on the picture that shows only an icon.
 fn small<'a>(glyph: Icon, color: iced::Color, tip: &'a str, msg: Msg) -> Element<'a, home::Msg> {
     ui::with_tip(
-        button(container(ui::icon(glyph, 20.0, color)).center(theme::S7))
+        button(container(ui::icon(glyph, 16.0, color)).center(BUTTON))
             .padding(0)
             .style(theme::over_picture)
             .on_press(home::Msg::Hero(msg)),
@@ -427,7 +429,7 @@ fn labelled<'a>(
     msg: Msg,
 ) -> Element<'a, home::Msg> {
     let words = row![
-        ui::icon(glyph, 20.0, color),
+        ui::icon(glyph, 16.0, color),
         text(label)
             .size(theme::T_CARD)
             .font(theme::SEMIBOLD)
@@ -436,8 +438,8 @@ fn labelled<'a>(
     .spacing(theme::S2 + 2.0)
     .align_y(Center);
     button(container(words).center_y(Fill))
-        .height(theme::S7)
-        .padding([0.0, 22.0])
+        .height(BUTTON)
+        .padding([0.0, 18.0])
         .style(style)
         .on_press(home::Msg::Hero(msg))
         .into()
@@ -481,7 +483,7 @@ fn actions<'a>(app: &App, featured: &Featured) -> Element<'a, home::Msg> {
     )]
     .push(trailer.then(|| {
         labelled(
-            Icon::Clapper,
+            Icon::Trailer,
             "Trailer",
             theme::over_picture,
             theme::TEXT,
@@ -671,9 +673,12 @@ pub fn backdrop(app: &App) -> Option<Element<'_, home::Msg>> {
         stack![
             film,
             picture,
-            layer(height, theme::hero_side),
+            container(Space::new())
+                .width(1024)
+                .height(height)
+                .style(theme::hero_side),
             layer(height, theme::hero_floor),
-            layer(200.0, theme::hero_top),
+            layer(88.0, theme::hero_top),
         ]
         .height(height)
         .into(),

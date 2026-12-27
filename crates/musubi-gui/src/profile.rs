@@ -9,9 +9,8 @@ use crate::icons::Icon;
 use crate::images::ImageKey;
 use crate::{anilist, theme, ui};
 
-/// Tall enough to run under the bar at the top.
-const BANNER_HEIGHT: f32 = 320.0;
-const AVATAR: f32 = 120.0;
+const BANNER_HEIGHT: f32 = 240.0;
+const AVATAR: f32 = 96.0;
 /// Höhe der Säulen in den Diagrammen.
 const CHART_HEIGHT: f32 = 120.0;
 
@@ -101,26 +100,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     Task::none()
 }
 
-/// Whether the page starts with the banner.
-pub fn has_banner(app: &App) -> bool {
-    app.auth.anilist_logged_in && app.profile.profile.is_some()
-}
-
 fn want(key: ImageKey) -> Msg {
     Msg::WantImage(key)
-}
-
-/// Alter des Abrufs in Worten, z. B. `Updated 5 minutes ago`.
-fn age(now: i64, fetched_at: i64) -> String {
-    let minutes = (now - fetched_at).max(0) / 60;
-    match minutes {
-        0 => "Updated just now".to_owned(),
-        1 => "Updated a minute ago".to_owned(),
-        2..60 => format!("Updated {minutes} minutes ago"),
-        60..120 => "Updated an hour ago".to_owned(),
-        120..2_880 => format!("Updated {} hours ago", minutes / 60),
-        _ => format!("Updated {} days ago", minutes / 1_440),
-    }
 }
 
 /// Macht aus AniList-Schlüsseln wie `TV_SHORT` lesbare Namen.
@@ -179,7 +160,7 @@ fn header<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
     let status = if app.profile.loading {
         "Updating…".to_owned()
     } else {
-        age(app.now, profile.fetched_at)
+        format!("Updated {}", ui::ago(app.now, profile.fetched_at))
     };
     let identity = row![
         avatar,
@@ -217,9 +198,9 @@ fn header<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
             .align_y(Bottom)
             .padding(iced::Padding {
                 top: 0.0,
-                right: ui::PAGE_PADDING,
+                right: theme::S4,
                 bottom: theme::S3,
-                left: ui::PAGE_PADDING,
+                left: theme::S4,
             }),
     ]
     .height(BANNER_HEIGHT)
@@ -235,45 +216,51 @@ fn numbers<'a>(stats: &KindStats, kind: MediaKind) -> Element<'a, Msg> {
     let deviation = format!("{:.1}", stats.standard_deviation);
     let tiles: Vec<Element<'a, Msg>> = match kind {
         MediaKind::Anime => vec![
-            ui::stat(grouped(u64::from(stats.count)), "Total anime", theme::TRACK),
             ui::stat(
+                Icon::Tv,
+                "Anime",
+                grouped(u64::from(stats.count)),
+                theme::TEXT,
+            ),
+            ui::stat(
+                Icon::Clock,
+                "Days",
                 format!("{:.1}", stats.days_watched()),
-                "Days watched",
                 theme::TEXT,
             ),
             ui::stat(
+                Icon::Playback,
+                "Episodes",
                 grouped(u64::from(stats.episodes_watched)),
-                "Episodes watched",
                 theme::TEXT,
             ),
-            ui::stat(mean, "Mean score", theme::TEXT),
-            ui::stat(deviation, "Standard deviation", theme::TEXT),
+            ui::stat(Icon::Star, "Mean score", mean, theme::TEXT),
+            ui::stat(Icon::Trend, "Deviation", deviation, theme::TEXT),
         ],
         MediaKind::Manga => vec![
-            ui::stat(grouped(u64::from(stats.count)), "Total manga", theme::TRACK),
             ui::stat(
+                Icon::Book,
+                "Manga",
+                grouped(u64::from(stats.count)),
+                theme::TEXT,
+            ),
+            ui::stat(
+                Icon::List,
+                "Chapters",
                 grouped(u64::from(stats.chapters_read)),
-                "Chapters read",
                 theme::TEXT,
             ),
             ui::stat(
+                Icon::Library,
+                "Volumes",
                 grouped(u64::from(stats.volumes_read)),
-                "Volumes read",
                 theme::TEXT,
             ),
-            ui::stat(mean, "Mean score", theme::TEXT),
-            ui::stat(deviation, "Standard deviation", theme::TEXT),
+            ui::stat(Icon::Star, "Mean score", mean, theme::TEXT),
+            ui::stat(Icon::Trend, "Deviation", deviation, theme::TEXT),
         ],
     };
-    row(tiles).spacing(theme::S3).into()
-}
-
-fn panel<'a>(title: &'a str, content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(column![ui::heading(title), content.into()].spacing(theme::S4))
-        .padding(theme::S4)
-        .width(Fill)
-        .style(theme::surface)
-        .into()
+    row(tiles).spacing(theme::S4).into()
 }
 
 /// Verteilung über die Status als ein Balken, darunter die Legende zum Anklicken.
@@ -284,7 +271,7 @@ fn statuses<'a>(stats: &KindStats, kind: MediaKind) -> Element<'a, Msg> {
         .collect();
     let total: u32 = counted.iter().map(|(_, count)| count).sum();
     if total == 0 {
-        return panel("By status", ui::muted("No entries yet."));
+        return ui::panel("By status", None, None, ui::muted("No entries yet."));
     }
     let mut bar = Row::new().height(10).spacing(2);
     for (status, count) in counted.iter().filter(|(_, count)| *count > 0) {
@@ -318,8 +305,10 @@ fn statuses<'a>(stats: &KindStats, kind: MediaKind) -> Element<'a, Msg> {
         .on_press(Msg::OpenStatus(status))
         .into()
     });
-    panel(
+    ui::panel(
         "By status",
+        None,
+        None,
         column![
             bar,
             row(legend)
@@ -370,20 +359,30 @@ fn columns<'a>(data: Vec<(String, u32)>, color: Color, labels: bool) -> Element<
 fn scores<'a>(stats: &KindStats) -> Element<'a, Msg> {
     let counts = stats.score_counts();
     if counts.iter().all(|(_, count)| *count == 0) {
-        return panel("Score distribution", ui::muted("Nothing scored yet."));
+        return ui::panel(
+            "Score distribution",
+            None,
+            None,
+            ui::muted("Nothing scored yet."),
+        );
     }
     let data = counts
         .iter()
         .map(|(score, count)| (score.to_string(), *count))
         .collect();
-    panel("Score distribution", columns(data, theme::TRACK, true))
+    ui::panel(
+        "Score distribution",
+        None,
+        None,
+        columns(data, theme::TRACK, true),
+    )
 }
 
 fn years<'a>(stats: &KindStats) -> Element<'a, Msg> {
     let mut years: Vec<&StatBucket> = stats.release_years.iter().collect();
     years.sort_by(|a, b| a.key.cmp(&b.key));
     let (Some(first), Some(last)) = (years.first(), years.last()) else {
-        return panel("Release years", ui::muted("No entries yet."));
+        return ui::panel("Release years", None, None, ui::muted("No entries yet."));
     };
     let range = row![
         ui::muted(first.key.clone()),
@@ -394,8 +393,10 @@ fn years<'a>(stats: &KindStats) -> Element<'a, Msg> {
         .iter()
         .map(|bucket| (bucket.key.clone(), bucket.count))
         .collect();
-    panel(
+    ui::panel(
         "Release years",
+        None,
+        None,
         column![
             columns(data, theme::alpha(theme::TRACK, 0.75), false),
             range
@@ -410,7 +411,7 @@ fn ranked<'a>(title: &'a str, buckets: &[StatBucket], limit: usize) -> Element<'
     sorted.sort_by(|a, b| b.count.cmp(&a.count).then(a.key.cmp(&b.key)));
     let max = sorted.first().map_or(0, |b| b.count);
     if max == 0 {
-        return panel(title, ui::muted("No entries yet."));
+        return ui::panel(title, None, None, ui::muted("No entries yet."));
     }
     let rows = sorted.into_iter().take(limit).map(|bucket| {
         let mean = if bucket.mean_score > 0.0 {
@@ -448,8 +449,10 @@ fn ranked<'a>(title: &'a str, buckets: &[StatBucket], limit: usize) -> Element<'
             .align_x(iced::Alignment::End),
     ]
     .spacing(theme::S3);
-    panel(
+    ui::panel(
         title,
+        None,
+        None,
         column![head, column(rows).spacing(theme::S2)].spacing(theme::S2),
     )
 }
@@ -458,16 +461,10 @@ fn body<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
     let kind = app.profile.kind;
     let stats = profile.stats(kind);
     let tab = |label: &str, value: MediaKind| (label.to_owned(), kind == value, Msg::Kind(value));
-    let tabs = column![
-        ui::tabs(
-            [
-                tab("Anime stats", MediaKind::Anime),
-                tab("Manga stats", MediaKind::Manga)
-            ],
-            theme::TRACK,
-        ),
-        ui::divider()
-    ];
+    let tabs = ui::tabs([
+        tab("Anime stats", MediaKind::Anime),
+        tab("Manga stats", MediaKind::Manga),
+    ]);
     let charts = responsive(move |size| {
         // Breit stehen je zwei Diagramme nebeneinander, schmal alle untereinander.
         if size.width >= 820.0 {
@@ -493,15 +490,15 @@ fn body<'a>(app: &'a App, profile: &'a Profile) -> Element<'a, Msg> {
         }
     })
     .height(iced::Shrink);
-    column![tabs, numbers(stats, kind), statuses(stats, kind), charts]
-        .spacing(theme::S4)
-        .padding(iced::Padding {
-            top: theme::S2,
-            right: ui::PAGE_PADDING,
-            bottom: theme::S6,
-            left: ui::PAGE_PADDING,
-        })
-        .into()
+    column![
+        header(app, profile),
+        tabs,
+        numbers(stats, kind),
+        statuses(stats, kind),
+        charts
+    ]
+    .spacing(theme::S4)
+    .into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -513,7 +510,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         )
     } else {
         match &app.profile.profile {
-            Some(profile) => column![header(app, profile), body(app, profile)].into(),
+            Some(profile) => ui::beside_panel(body(app, profile)),
             None if app.profile.loading => container(ui::muted("Loading your profile…"))
                 .center_x(Fill)
                 .padding([140.0, 0.0])
@@ -541,13 +538,5 @@ mod tests {
         assert_eq!(grouped(2_741), "2,741");
         assert_eq!(grouped(66), "66");
         assert_eq!(grouped(1_000_000), "1,000,000");
-    }
-
-    #[test]
-    fn age_names_the_largest_unit() {
-        assert_eq!(age(1_000, 990), "Updated just now");
-        assert_eq!(age(1_000 + 5 * 60, 1_000), "Updated 5 minutes ago");
-        assert_eq!(age(1_000 + 3 * 3_600, 1_000), "Updated 3 hours ago");
-        assert_eq!(age(1_000 + 3 * 86_400, 1_000), "Updated 3 days ago");
     }
 }

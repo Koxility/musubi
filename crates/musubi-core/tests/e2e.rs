@@ -2413,6 +2413,9 @@ async fn without_the_server_downloads_play_and_progress_waits_for_it() {
         "an unknown title stays unknown"
     );
     assert_eq!(rows[0].episode.id, "e1");
+    let local = core.downloaded_titles().await.unwrap();
+    let names: Vec<&str> = local.iter().map(|r| r.item.name.as_str()).collect();
+    assert_eq!(names, ["Show"], "one title, however many episodes");
 
     let mut events = core.subscribe();
     core.play(&series(), None).await.unwrap();

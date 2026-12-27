@@ -4,6 +4,30 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-27
+
+### Added
+
+- *Search* in the bar finds titles in your library and on Kura.
+- *Downloaded* in the library shows only what is on this computer.
+- *Settings* opens with an overview of your connections, storage, downloads and latest changes.
+
+### Changed
+
+- The bar is slimmer and plain white, with new icons and a new font everywhere.
+- *Continue Watching* is sorted by what you watched last.
+- Your favorites are right below *Continue Watching*, and a filter in the library.
+- The library opens the last one you used; the *All* tab is gone.
+- *Settings* and *AniList* have a new look, with their pages in a panel on the left.
+- The AniList overview shows airing titles next to the latest changes.
+- Every change in *Settings* is saved at once.
+- The download queue and folder are now in *Settings* under *Downloads*.
+- `Ctrl+8` opens the search instead of the downloads.
+
+### Security
+
+- All components are up to date, which closes five known vulnerabilities.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added
@@ -260,6 +284,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.10.1]: https://github.com/Koxility/musubi/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Koxility/musubi/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Koxility/musubi/releases/tag/v0.9.0
 [0.8.1]: https://github.com/Koxility/musubi/releases/tag/v0.8.1

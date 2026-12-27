@@ -68,7 +68,7 @@ impl Instance {
         }
         for _ in 0..ATTEMPTS {
             let reply = bus
-                .request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into())
+                .request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)
                 .await;
             match reply {
                 Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {

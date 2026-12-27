@@ -41,12 +41,28 @@ pub fn with_tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
+    tip(content, label, Position::Top)
+}
+
+/// The same with the hint on the right, for what sits at the left edge of the window.
+pub fn with_tip_right<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    tip(content, label, Position::Right)
+}
+
+fn tip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    position: Position,
+) -> Element<'a, M> {
     tooltip(
         content,
         container(text(label).size(theme::T_LABEL))
             .padding([5, 9])
             .style(theme::tooltip),
-        Position::Top,
+        position,
     )
     .gap(8)
     .into()
@@ -269,6 +285,19 @@ pub fn countdown(seconds: i64) -> String {
     }
 }
 
+/// How long ago something was, e.g. `5 minutes ago`.
+pub fn ago(now: i64, at: i64) -> String {
+    let minutes = (now - at).max(0) / 60;
+    match minutes {
+        0 => "just now".to_owned(),
+        1 => "a minute ago".to_owned(),
+        2..60 => format!("{minutes} minutes ago"),
+        60..120 => "an hour ago".to_owned(),
+        120..2_880 => format!("{} hours ago", minutes / 60),
+        _ => format!("{} days ago", minutes / 1_440),
+    }
+}
+
 pub fn format_time(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
@@ -320,7 +349,16 @@ pub fn muted<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(label).size(theme::T_SMALL).color(theme::TEXT_2).into()
 }
 
-/// Beschriftung über einem Feld oder einer Kennzahl.
+/// Name of a field in a form.
+pub fn field_name<'a, M: 'a>(value: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    text(value)
+        .size(theme::T_BODY)
+        .font(theme::MEDIUM)
+        .color(theme::TEXT)
+        .into()
+}
+
+/// Small line above a control.
 pub fn label<'a, M: 'a>(value: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(value)
         .size(theme::T_LABEL)
@@ -394,51 +432,50 @@ pub fn page_tabs<'a, M: Clone + 'a>(
                 icon(glyph, 16.0, color),
                 text(label).size(theme::T_BODY).font(theme::MEDIUM),
             ]
-            .spacing(S2)
+            .spacing(6)
             .align_y(Center),
         )
-        .padding([7.0, 13.0])
+        .padding([5.0, 10.0])
         .style(theme::tab_item(active))
         .on_press(message)
         .into()
     });
+    track(row(tabs).spacing(2), on, from)
+}
+
+/// The same without icons, for what a page itself offers to switch between.
+pub fn tabs<'a, M: Clone + 'a>(
+    items: impl IntoIterator<Item = (String, bool, M)>,
+) -> Element<'a, M> {
+    let items: Vec<_> = items.into_iter().collect();
+    let on = items.iter().position(|(_, active, _)| *active);
+    let tabs = items.into_iter().map(|(label, active, message)| {
+        button(text(label).size(theme::T_BODY).font(theme::MEDIUM))
+            .padding([5.0, 10.0])
+            .style(theme::tab_item(active))
+            .on_press(message)
+            .into()
+    });
+    track(row(tabs).spacing(2), on, None)
+}
+
+/// The track of a row of tabs with the mark that glides to the active one.
+fn track<'a, M: 'a>(
+    tabs: impl Into<Element<'a, M>>,
+    on: Option<usize>,
+    from: Option<usize>,
+) -> Element<'a, M> {
     let marked = motion::marked(
-        row(tabs).spacing(2),
+        tabs,
         Marker {
             on,
             from,
-            fill: theme::LINE,
+            fill: theme::INPUT,
+            line: theme::INPUT_LINE,
             radius: theme::RADIUS,
         },
     );
-    container(marked).padding(S1).style(theme::tab_track).into()
-}
-
-pub fn tabs<'a, M: Clone + 'a>(
-    items: impl IntoIterator<Item = (String, bool, M)>,
-    cord: Color,
-) -> Element<'a, M> {
-    let tabs = items.into_iter().map(|(label, active, message)| {
-        let marker = if active { cord } else { Color::TRANSPARENT };
-        button(
-            column![
-                text(label)
-                    .size(theme::T_BODY)
-                    .font(if active { SEMIBOLD } else { theme::MEDIUM }),
-                container(Space::new())
-                    .width(Fill)
-                    .height(2)
-                    .style(theme::solid(marker, 1.0)),
-            ]
-            .spacing(7)
-            .width(Length::Shrink),
-        )
-        .padding(iced::padding::top(6))
-        .style(theme::tab(active))
-        .on_press(message)
-        .into()
-    });
-    row(tabs).spacing(S5).into()
+    container(marked).padding(3).style(theme::tab_track).into()
 }
 
 // Inputs --------------------------------------------------------------------------------
@@ -449,7 +486,7 @@ pub fn field<'a, M: Clone + 'a>(
     on_input: impl Fn(String) -> M + 'a,
 ) -> Element<'a, M> {
     column![
-        label(name),
+        field_name(name),
         text_input("", value)
             .on_input(on_input)
             .size(theme::T_BODY)
@@ -467,7 +504,7 @@ pub fn secret_field<'a, M: Clone + 'a>(
     on_submit: Option<M>,
 ) -> Element<'a, M> {
     column![
-        label(name),
+        field_name(name),
         text_input("", value)
             .secure(true)
             .on_input(on_input)
@@ -493,7 +530,7 @@ pub fn pick<'a, M: Clone + 'a>(
         .menu_style(theme::pick_menu)
 }
 
-/// A setting that is on or off: what it does on the left, the switch at the right edge.
+/// A setting that is on or off: what it does on the left, the switch on the right.
 /// Clicking the text switches as well.
 pub fn setting<'a, M: Clone + 'a>(
     name: &'a str,
@@ -501,12 +538,13 @@ pub fn setting<'a, M: Clone + 'a>(
     value: bool,
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
-    let words = column![text(name).size(theme::T_BODY)]
+    let press = on_toggle(!value);
+    let words = column![field_name(name)]
         .push(hint.map(muted))
         .spacing(2)
         .width(Fill);
     row![
-        mouse_area(words).on_press(on_toggle(!value)),
+        mouse_area(words).on_press(press),
         toggler(value)
             .size(18)
             .style(theme::toggle)
@@ -515,6 +553,36 @@ pub fn setting<'a, M: Clone + 'a>(
     .spacing(S4)
     .align_y(Center)
     .into()
+}
+
+/// Settings below each other with hairlines between them.
+pub fn setting_list<'a, M: 'a>(settings: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let last = settings.len().saturating_sub(1);
+    let rows = settings.into_iter().enumerate().map(|(index, setting)| {
+        let edge = |outer| if outer { 0.0 } else { S3 };
+        container(setting)
+            .padding(iced::padding::top(edge(index == 0)).bottom(edge(index == last)))
+            .into()
+    });
+    divided(rows.collect()).into()
+}
+
+/// A choice of a few, as boxes that share the line.
+pub fn choices<'a, M: Clone + 'a>(
+    name: &'a str,
+    options: impl IntoIterator<Item = (&'a str, bool, M)>,
+) -> Element<'a, M> {
+    let boxes = options.into_iter().map(|(label, active, message)| {
+        button(text(label).size(theme::T_BODY).font(theme::MEDIUM))
+            .width(Fill)
+            .padding(S3)
+            .style(theme::choice(active))
+            .on_press(message)
+            .into()
+    });
+    column![field_name(name), row(boxes).spacing(S3)]
+        .spacing(S2)
+        .into()
 }
 
 /// Schalter mit Beschriftung.
@@ -587,7 +655,7 @@ pub fn picture<'a, M: Clone + 'a>(
         .into()
 }
 
-/// Round picture of a user, or their initial while there is none.
+/// Picture of a user, or their initial while there is none.
 pub fn avatar<'a, M: Clone + 'a>(
     images: &'a ImageCache,
     key: Option<ImageKey>,
@@ -602,7 +670,7 @@ pub fn avatar<'a, M: Clone + 'a>(
             .width(size)
             .height(size)
             .content_fit(ContentFit::Cover)
-            .border_radius(theme::PILL)
+            .border_radius(theme::RADIUS)
             .into(),
         None => container(
             text(name.chars().next().map_or_else(
@@ -615,7 +683,7 @@ pub fn avatar<'a, M: Clone + 'a>(
         )
         .center_x(size)
         .center_y(size)
-        .style(theme::solid(theme::TEXT, theme::PILL))
+        .style(theme::solid(theme::TEXT, theme::RADIUS))
         .into(),
     };
     match key {
@@ -705,6 +773,8 @@ pub fn with_progress<'a, M: 'a>(
 
 /// Scroll area of a page whose titles open a detail page.
 pub const PAGE_SCROLL: &str = "page";
+/// The field of the search page.
+pub const SEARCH: &str = "search";
 /// The search field for titles on Kura.
 pub const KURA_SEARCH: &str = "kura-search";
 /// Scroll area of the detail page.
@@ -737,15 +807,6 @@ pub fn remembered_scroll<'a, M: 'a>(
                 offset: viewport.absolute_offset(),
             })
         })
-        .width(Fill)
-        .height(Fill)
-        .style(theme::scroll)
-        .into()
-}
-
-/// Vertical scroll area with the app's narrow bar.
-pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    scrollable(content)
         .width(Fill)
         .height(Fill)
         .style(theme::scroll)
@@ -785,6 +846,15 @@ pub struct ShelfEvents<M> {
     pub on_scroll: fn(Scrolled) -> M,
 }
 
+/// Heading of a row or grid of titles.
+pub fn shelf_title<'a, M: 'a>(title: &'a str) -> Element<'a, M> {
+    text(title)
+        .size(theme::T_SHELF)
+        .font(theme::DISPLAY)
+        .color(theme::TEXT)
+        .into()
+}
+
 /// Horizontal row of cards. It scrolls by dragging the cards, with a touchpad swipe, Shift
 /// and the mouse wheel, the thin bar below the cards, and the arrows in its header, because
 /// a plain mouse wheel only scrolls the page.
@@ -817,10 +887,7 @@ pub fn shelf<'a, M: Clone + 'a>(
             theme::over_picture,
         )
     };
-    let heading = text(title)
-        .size(theme::T_SHELF)
-        .font(theme::DISPLAY)
-        .color(theme::TEXT);
+    let heading = shelf_title(title);
     // No bar: the arrows, dragging and the wheel move a shelf.
     let bar = Scrollbar::hidden();
     column![
@@ -872,22 +939,106 @@ pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
         .into()
 }
 
-/// Top of a page that the bar already names: its tabs or a line about it on the left, its
-/// actions on the right.
+/// Head of a part of a page: a line about it or its tabs on the left, its actions on the
+/// right.
 pub fn page_bar<'a, M: 'a>(
     left: impl Into<Element<'a, M>>,
     actions: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
-    column![
-        row![
-            container(left).width(Fill),
-            container(row(actions).spacing(S2).align_y(Center)).padding(iced::padding::bottom(S2)),
-        ]
-        .spacing(S4)
-        .align_y(iced::Bottom),
-        divider(),
+    row![
+        container(left).width(Fill),
+        row(actions).spacing(S2).align_y(Center),
     ]
+    .spacing(S4)
+    .align_y(Center)
     .into()
+}
+
+fn panel_head<'a, M: 'a>(
+    name: impl text::IntoFragment<'a>,
+    hint: Option<&'a str>,
+    action: Option<Element<'a, M>>,
+) -> Row<'a, M> {
+    let words = column![
+        text(name)
+            .size(theme::T_PANEL)
+            .font(SEMIBOLD)
+            .color(theme::TEXT),
+    ]
+    .push(hint.map(muted))
+    .spacing(S1)
+    .width(Fill);
+    row![words].push(action).spacing(S3).align_y(Center)
+}
+
+/// A card with a name, a line about it, and something to do at its top right.
+pub fn panel<'a, M: 'a>(
+    name: impl text::IntoFragment<'a>,
+    hint: Option<&'a str>,
+    action: Option<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    card(column![panel_head(name, hint, action), content.into()].spacing(S3))
+}
+
+/// A card for a single thing to do.
+pub fn action_panel<'a, M: 'a>(
+    name: &'a str,
+    hint: &'a str,
+    action: Element<'a, M>,
+) -> Element<'a, M> {
+    card(panel_head(name, Some(hint), Some(action)))
+}
+
+/// A part of the settings: its name, what it is about, and the choices.
+pub fn setting_group<'a, M: 'a>(
+    name: &'a str,
+    hint: Option<&'a str>,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    panel(name, hint, None, content)
+}
+
+/// The way from a card to the page with all of it.
+pub fn view_all<'a, M: Clone + 'a>(message: M) -> Element<'a, M> {
+    link("View all", message)
+}
+
+/// Text that leads somewhere.
+pub fn link<'a, M: Clone + 'a>(label: &'a str, message: M) -> Element<'a, M> {
+    button(text(label).size(theme::T_SMALL))
+        .padding(0)
+        .style(theme::link)
+        .on_press(message)
+        .into()
+}
+
+/// Content of a page next to the panel on the left.
+pub fn beside_panel<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(content)
+        .width(Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: S5,
+            bottom: S5,
+            left: S5,
+        })
+        .into()
+}
+
+/// Two parts side by side while there is room, else below each other.
+pub fn pair<'a, M: 'a>(
+    wide: bool,
+    left: impl Into<Element<'a, M>>,
+    right: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    if wide {
+        row![container(left).width(Fill), container(right).width(Fill)]
+            .spacing(S4)
+            .into()
+    } else {
+        column![left.into(), right.into()].spacing(S4).into()
+    }
 }
 
 /// How many covers of at least `min` width fit, each with `inset` around it and `gap`
@@ -954,22 +1105,23 @@ pub fn divider<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-/// Kennzahl mit Beschriftung darunter.
-pub fn stat<'a, M: 'a>(value: String, name: &'a str, color: Color) -> Element<'a, M> {
-    container(
+/// Key figure: what it counts, and the number below it.
+pub fn stat<'a, M: 'a>(glyph: Icon, name: &'a str, value: String, color: Color) -> Element<'a, M> {
+    card(
         column![
+            row![
+                icon(glyph, 16.0, theme::TEXT_2),
+                text(name).size(theme::T_BODY).color(theme::TEXT_2),
+            ]
+            .spacing(S2)
+            .align_y(Center),
             text(value)
-                .size(theme::T_SECTION)
+                .size(theme::T_NUMBER)
                 .font(theme::DISPLAY)
                 .color(color),
-            label(name),
         ]
-        .spacing(2),
+        .spacing(S1),
     )
-    .padding([S3, S4])
-    .width(Fill)
-    .style(theme::inset)
-    .into()
 }
 
 /// Waagerechter Balken: Anteil `fraction` in Farbe, der Rest als Spur.
@@ -1099,6 +1251,14 @@ mod tests {
             assert!(used <= width && width - used < columns as f32 + 1.0);
         }
         assert_eq!(fit(50.0, 156.0, 8.0, 4.0).0, 1);
+    }
+
+    #[test]
+    fn ago_names_the_largest_unit() {
+        assert_eq!(ago(1_000, 990), "just now");
+        assert_eq!(ago(1_000 + 5 * 60, 1_000), "5 minutes ago");
+        assert_eq!(ago(1_000 + 3 * 3_600, 1_000), "3 hours ago");
+        assert_eq!(ago(1_000 + 3 * 86_400, 1_000), "3 days ago");
     }
 
     #[test]

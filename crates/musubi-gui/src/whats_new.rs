@@ -282,7 +282,7 @@ pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
                     .font(theme::MEDIUM),
             )
             .padding([6.0, 12.0])
-            .style(theme::pill_item(index == state.shown))
+            .style(theme::segment(index == state.shown))
             .on_press(Msg::Show(index))
             .into()
         });

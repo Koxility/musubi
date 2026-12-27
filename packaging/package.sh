@@ -47,6 +47,8 @@ install -m644 packaging/musubi.desktop packaging/musubi.svg \
     README.md CHANGELOG.md LICENSE "$stage/$name/"
 # The binary embeds these fonts; their licence asks to ship its text along.
 install -m644 crates/musubi-gui/fonts/*-OFL.txt "$stage/$name/"
+# So do the icons.
+install -m644 crates/musubi-gui/icons/Lucide-LICENSE.txt "$stage/$name/"
 tar -C "$stage" -czf "$stage/$name.tar.gz" "$name"
 cp "$stage/$name.tar.gz" "$stage/musubi-x86_64-linux.tar.gz"
 (

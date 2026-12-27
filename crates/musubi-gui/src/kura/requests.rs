@@ -143,13 +143,10 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     });
     let tab = |label, tab| (label, state.tab == tab, Msg::Tab(tab));
     let header = ui::page_bar(
-        ui::tabs(
-            [
-                tab(named("Requests", open), Tab::Requests),
-                tab(named("Queue", active), Tab::Queue),
-            ],
-            theme::KURA,
-        ),
+        ui::tabs([
+            tab(named("Requests", open), Tab::Requests),
+            tab(named("Queue", active), Tab::Queue),
+        ]),
         vec![],
     );
 

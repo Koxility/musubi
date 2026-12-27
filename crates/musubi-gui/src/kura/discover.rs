@@ -211,7 +211,7 @@ fn releases(list: &[KuraRelease]) -> Element<'_, Msg> {
     .into()
 }
 
-fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32) -> Element<'a, Msg> {
+fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32, inset: f32) -> Element<'a, Msg> {
     let below = if title.downloaded {
         in_library()
     } else {
@@ -234,10 +234,26 @@ fn cover_card<'a>(app: &'a App, title: &'a KuraTitle, width: f32) -> Element<'a,
         .spacing(theme::S1)
         .width(width),
     )
-    .padding(ui::CARD_INSET)
+    .padding(inset)
     .style(theme::bare)
     .on_press(Msg::Open(title.clone(), None));
     motion::lift(card)
+}
+
+/// Covers that line up with the page although their cards have an inset.
+pub fn grid<'a>(app: &'a App, titles: Vec<&'a KuraTitle>) -> Element<'a, Msg> {
+    responsive(move |size| {
+        let (columns, width) = ui::fit(size.width, COVER_MIN, 0.0, theme::S4);
+        let cards = titles.iter().map(|t| cover_card(app, t, width, 0.0));
+        let mut cards = cards.peekable();
+        let mut lines = column![].spacing(theme::S3);
+        while cards.peek().is_some() {
+            lines = lines.push(row(cards.by_ref().take(columns)).spacing(theme::S4));
+        }
+        lines.into()
+    })
+    .height(Shrink)
+    .into()
 }
 
 /// Two rows of covers, however wide the window is.
@@ -245,7 +261,12 @@ fn covers<'a>(app: &'a App, titles: &'a [KuraTitle]) -> Element<'a, Msg> {
     responsive(move |size| {
         let (columns, width) = ui::fit(size.width, COVER_MIN, ui::CARD_INSET, theme::S1);
         let shown = titles.iter().take(columns * 2);
-        ui::card_grid(columns, shown.map(|t| cover_card(app, t, width)).collect())
+        ui::card_grid(
+            columns,
+            shown
+                .map(|t| cover_card(app, t, width, ui::CARD_INSET))
+                .collect(),
+        )
     })
     .height(Shrink)
     .into()

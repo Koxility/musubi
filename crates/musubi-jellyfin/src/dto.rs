@@ -125,6 +125,16 @@ pub struct UserDataDto {
     pub unplayed_item_count: Option<u32>,
     pub playback_position_ticks: u64,
     pub is_favorite: bool,
+    pub last_played_date: Option<String>,
+}
+
+impl UserDataDto {
+    /// When the item was played last, cut to seconds. The server always answers in UTC, so
+    /// the text sorts by time.
+    fn last_played(&self) -> Option<String> {
+        let date = self.last_played_date.as_deref()?;
+        date.get(..19).map(str::to_owned)
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -245,6 +255,12 @@ impl ItemDto {
         }
     }
 
+    /// The series of an episode and when that episode was played.
+    pub fn into_played(self) -> Option<(String, String)> {
+        let played = self.user_data?.last_played()?;
+        Some((self.series_id?, played))
+    }
+
     /// Episoden, Filme und Serien können auf der Startseite stehen, alles andere nicht.
     pub fn into_shelf_item(self) -> Option<ShelfItem> {
         let is_episode = match self.item_type.as_deref() {
@@ -279,6 +295,7 @@ impl ItemDto {
             overview: self.overview,
             year: self.production_year,
             runtime_secs: self.run_time_ticks.map(ticks_to_secs),
+            last_played: user.last_played(),
             position_secs: ticks_to_secs(user.playback_position_ticks),
             has_image,
         })

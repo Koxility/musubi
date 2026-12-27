@@ -12,10 +12,10 @@ use musubi_core::domain::{
 };
 use musubi_core::{ViewConfig, ViewMode, ViewSize};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{library, motion, theme, ui};
+use crate::{library, motion, sync, theme, ui};
 
 /// Inset of the cards, so the hover surface shows around the cover.
 const CARD_PADDING: f32 = 6.0;
@@ -250,6 +250,10 @@ impl State {
         self.modal.take().is_some()
     }
 
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
     fn list(&self, kind: MediaKind) -> &[ListEntry] {
         match kind {
             MediaKind::Anime => &self.anime,
@@ -367,7 +371,7 @@ fn open_editor(app: &mut App, entry: ListEntry) {
 pub fn open_editor_for(app: &mut App, item: &LibraryItem, season: Option<u32>) {
     let entry = app
         .library
-        .rows
+        .everything
         .iter()
         .find(|r| r.item.id == item.id)
         .and_then(|r| {
@@ -417,7 +421,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.anilist.loading = false;
             app.report(result);
         }
-        Msg::Tab(tab) => app.anilist.tab = tab,
+        Msg::Tab(tab) => {
+            app.anilist.tab = tab;
+            return app.show_part(Page::AniList);
+        }
         Msg::Search(value) => app.anilist.search = value,
         Msg::StatusFilter(status) => app.anilist.status = status,
         Msg::View(view) => {
@@ -810,58 +817,104 @@ fn overview_numbers(app: &App) -> Element<'_, Msg> {
     let airing = airing_entries(&state.anime).len();
     let behind: u32 = state.anime.iter().map(ListEntry::episodes_behind).sum();
     row![
-        ui::stat(watching.to_string(), "Watching", theme::TEXT),
-        ui::stat(airing.to_string(), "Airing now", theme::TRACK),
+        ui::stat(Icon::Tv, "Watching", watching.to_string(), theme::TEXT),
+        ui::stat(Icon::Book, "Reading", reading.to_string(), theme::TEXT),
         ui::stat(
-            behind.to_string(),
+            Icon::Calendar,
+            "Airing now",
+            airing.to_string(),
+            theme::TEXT
+        ),
+        ui::stat(
+            Icon::Clock,
             "Episodes behind",
+            behind.to_string(),
             if behind > 0 { theme::WARN } else { theme::TEXT }
         ),
-        ui::stat(reading.to_string(), "Reading", theme::TEXT),
     ]
-    .spacing(theme::S3)
+    .spacing(theme::S4)
     .into()
 }
 
-/// Airing titles first, the next episode leading, then everything else in progress. All
-/// three sections share one card layout.
-fn overview_sections(app: &App) -> Element<'_, Msg> {
-    let state = &app.anilist;
-    let airing = card_section(app, "Airing", airing_entries(&state.anime)).unwrap_or_else(|| {
-        ui::section(
-            ui::heading_count("Airing", 0),
-            ui::muted(
-                "Nothing you watch is airing right now. Titles appear here once a next episode is scheduled.",
-            ),
-        )
+/// An airing title: how far the user is, and when the next episode comes.
+fn airing_row<'a>(app: &'a App, entry: &ListEntry) -> Element<'a, Msg> {
+    let next = entry.media.next_airing.map(|next| {
+        let left = ui::countdown(next.airing_at - app.now);
+        ui::muted(format!("Ep {} in {left}", next.episode))
     });
-    let sections = [
-        card_section(app, "Anime in progress", in_progress_entries(&state.anime)),
-        card_section(app, "Manga in progress", in_progress_entries(&state.manga)),
-    ];
-    let mut content = column![airing].spacing(theme::S6);
-    let mut any = false;
-    for section in sections.into_iter().flatten() {
-        any = true;
-        content = content.push(section);
-    }
-    if !any {
-        content = content.push(ui::muted(
-            "Nothing else in progress. Set a title to Watching or Reading to see it here.",
-        ));
-    }
-    content.into()
+    let behind = entry.episodes_behind();
+    let title = row![
+        text(ui::ellipsize(entry.media.title.preferred(), 44))
+            .size(theme::T_BODY)
+            .font(theme::MEDIUM)
+            .width(Fill)
+    ]
+    .push((behind > 0).then(|| ui::tag(format!("{behind} behind"), theme::WARN)))
+    .spacing(theme::S2)
+    .align_y(Center);
+    let info = button(
+        row![
+            cover(app, &entry.media, AIRING_COVER.0, AIRING_COVER.1),
+            column![
+                title,
+                row![
+                    text(format!("{} / {}", entry.progress, total(entry)))
+                        .size(theme::T_SMALL)
+                        .color(theme::TEXT_2)
+                        .width(Fill)
+                ]
+                .push(next),
+                ui::bar(fraction(entry).unwrap_or(0.0), theme::TRACK, 5.0),
+            ]
+            .spacing(theme::S1)
+            .width(Fill),
+        ]
+        .spacing(theme::S3)
+        .align_y(Center),
+    )
+    .width(Fill)
+    .padding([6.0, theme::S2])
+    .style(theme::row_button)
+    .on_press(Msg::OpenShow(Box::new(entry.clone())));
+    // The place stays when there is nothing to count, so the bars end in one line.
+    let plus = shows_plus_one(entry).then(|| plus_one(entry));
+    row![
+        info,
+        container(column![].push(plus)).width(PLUS_WIDTH),
+        ui::icon_button(
+            Icon::More,
+            16.0,
+            theme::TEXT_2,
+            Some(Msg::OpenEditor(entry.clone())),
+            "Edit entry",
+            theme::quiet,
+        ),
+    ]
+    .spacing(theme::S2)
+    .align_y(Center)
+    .into()
 }
 
-/// Padding of what scrolls, so the bar sits at the edge of the window.
-const BODY: iced::Padding = iced::Padding {
-    top: 0.0,
-    right: ui::PAGE_PADDING,
-    bottom: theme::S6,
-    left: ui::PAGE_PADDING,
-};
+const AIRING_COVER: (f32, f32) = (40.0, 56.0);
 
-fn overview(app: &App) -> Element<'_, Msg> {
+/// Airing titles, the next episode leading.
+fn airing(app: &App) -> Element<'_, Msg> {
+    let entries = airing_entries(&app.anilist.anime);
+    let content: Element<'_, Msg> = if entries.is_empty() {
+        ui::muted(
+            "Nothing you watch is airing right now. Titles appear here once a next episode is \
+             scheduled.",
+        )
+    } else {
+        // The rows have an inset for their hover surface; the covers line up with the name.
+        container(column(entries.into_iter().map(|e| airing_row(app, e))).spacing(theme::S1))
+            .padding(iced::padding::left(-theme::S2))
+            .into()
+    };
+    ui::panel("Airing", None, None, content)
+}
+
+fn overview(app: &App) -> Element<'_, Message> {
     let state = &app.anilist;
     if state.anime.is_empty() && state.manga.is_empty() {
         return if state.loading {
@@ -877,10 +930,28 @@ fn overview(app: &App) -> Element<'_, Msg> {
             )
         };
     }
-    column![overview_numbers(app), overview_sections(app)]
-        .spacing(theme::S5)
-        .padding(BODY)
-        .into()
+    let covers = [
+        card_section(app, "Anime in progress", in_progress_entries(&state.anime)),
+        card_section(app, "Manga in progress", in_progress_entries(&state.manga)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|section| {
+        container(section.map(Message::AniList))
+            .padding(iced::padding::top(theme::S3))
+            .into()
+    });
+    column![
+        overview_numbers(app).map(Message::AniList),
+        ui::pair(
+            app.is_wide(),
+            airing(app).map(Message::AniList),
+            sync::recent(app)
+        ),
+    ]
+    .extend(covers)
+    .spacing(theme::S5)
+    .into()
 }
 
 /// Column widths of the lists, shared by head and rows.
@@ -1086,7 +1157,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
                     .all()
                     .any(|t| t.to_lowercase().contains(&needle)))
     };
-    let mut body = column![].spacing(theme::S5).padding(BODY);
+    let mut body = column![].spacing(theme::S5);
     let mut any = false;
     for status in ListStatus::ALL {
         let entries: Vec<&ListEntry> = state
@@ -1119,9 +1190,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
                 container(column![list_head(kind, view.size), ui::divided(rows)])
                     .padding(iced::Padding {
                         top: theme::S3,
-                        right: theme::S1,
-                        bottom: theme::S1,
-                        left: theme::S1,
+                        ..iced::Padding::new(theme::S2)
                     })
                     .width(Fill)
                     .style(theme::surface)
@@ -1145,25 +1214,20 @@ fn list_view(app: &App) -> Element<'_, Msg> {
             "Clear the filter or pick another status.",
         )
     };
-    column![
-        container(status_filter(state, kind)).padding([0.0, ui::PAGE_PADDING]),
-        list
-    ]
-    .spacing(theme::S5)
-    .into()
+    column![status_filter(state, kind), list]
+        .spacing(theme::S5)
+        .into()
 }
 
 fn header(state: &State) -> Element<'_, Msg> {
-    let tab = |label: &str, value: Tab| (label.to_owned(), state.tab == value, Msg::Tab(value));
-    ui::page_bar(
-        ui::tabs(
-            [
-                tab("Overview", Tab::Overview),
-                tab("Anime list", Tab::Anime),
-                tab("Manga list", Tab::Manga),
-            ],
-            theme::TRACK,
-        ),
+    let title = match state.tab {
+        Tab::Overview => "Overview",
+        Tab::Anime => "Anime list",
+        Tab::Manga => "Manga list",
+    };
+    ui::page_header(
+        title,
+        None,
         vec![
             // The overview is always cards, so it only offers the sizes.
             ui::view_controls(state.view, state.tab != Tab::Overview, Msg::View),
@@ -1186,30 +1250,18 @@ fn header(state: &State) -> Element<'_, Msg> {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let page: Element<'_, Msg> = if !app.auth.anilist_logged_in {
-        ui::empty_state(
+    if !app.auth.anilist_logged_in {
+        return ui::empty_state(
             Icon::List,
             "Not connected to AniList",
             "Log in to AniList in Settings to see and edit your lists.",
-        )
-    } else {
-        let body = match app.anilist.tab {
-            Tab::Overview => overview(app),
-            _ => list_view(app),
-        };
-        column![
-            container(header(&app.anilist)).padding(iced::Padding {
-                top: 0.0,
-                right: ui::PAGE_PADDING,
-                bottom: 0.0,
-                left: ui::PAGE_PADDING,
-            }),
-            body
-        ]
-        .spacing(theme::S4)
-        .into()
+        );
+    }
+    let body = match app.anilist.tab {
+        Tab::Overview => overview(app),
+        _ => list_view(app).map(Message::AniList),
     };
-    page.map(Message::AniList)
+    ui::beside_panel(column![header(&app.anilist).map(Message::AniList), body].spacing(theme::S5))
 }
 
 fn status_pick<'a>(
@@ -1223,7 +1275,7 @@ fn status_pick<'a>(
         on_select,
     )
     .text_size(theme::T_BODY)
-    .padding([8, 10])
+    .padding([10, 12])
     .width(Fill)
     .style(theme::pick)
     .menu_style(theme::pick_menu)
@@ -1251,7 +1303,7 @@ fn media_facts(media: &Media) -> String {
 fn group<'a>(name: &'a str, content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     column![
         text(name)
-            .size(theme::T_SMALL)
+            .size(theme::T_PANEL)
             .font(theme::SEMIBOLD)
             .color(theme::TEXT),
         content.into()
@@ -1280,7 +1332,7 @@ fn editor_body<'a>(app: &'a App, editor: &'a Editor) -> iced::widget::Column<'a,
     .align_y(Center);
     let mut progress = row![
         column![
-            ui::label("Status"),
+            ui::field_name("Status"),
             status_pick(kind, form.status, |o| Msg::Edit(EditorEdit::Status(o))),
         ]
         .spacing(6)
@@ -1453,7 +1505,7 @@ fn add_body<'a>(app: &'a App, dialog: &'a AddDialog) -> iced::widget::Column<'a,
         .spacing(theme::S2)
         .align_y(Center),
         column![
-            ui::label("Add with status"),
+            ui::field_name("Add with status"),
             status_pick(dialog.kind, dialog.status, Msg::AddStatus),
         ]
         .spacing(6),
