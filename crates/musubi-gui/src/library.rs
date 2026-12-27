@@ -15,17 +15,14 @@ use musubi_core::{EpisodeRow, LibraryRow, ViewConfig, ViewMode, ViewSize};
 use crate::app::{App, Message, Page};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{anilist, downloads, mapping, theme, topbar, ui};
-
-/// Inset of the cards, so the hover surface shows around the poster.
-const CARD_PADDING: f32 = 6.0;
+use crate::{anilist, downloads, hero, mapping, motion, theme, topbar, ui};
 
 /// Poster of a grid card for each size preset.
 fn card_size(size: ViewSize) -> (f32, f32) {
     match size {
-        ViewSize::Small => (132.0, 198.0),
-        ViewSize::Medium => (172.0, 258.0),
-        ViewSize::Large => (224.0, 336.0),
+        ViewSize::Small => (150.0, 225.0),
+        ViewSize::Medium => (204.0, 306.0),
+        ViewSize::Large => (264.0, 396.0),
     }
 }
 
@@ -37,8 +34,8 @@ fn thumb_size(size: ViewSize) -> (f32, f32) {
         ViewSize::Large => (92.0, 138.0),
     }
 }
-const GAP: f32 = theme::S2;
-const BACKDROP_HEIGHT: f32 = 620.0;
+const GAP: f32 = 20.0;
+pub const BACKDROP_HEIGHT: f32 = 620.0;
 const POSTER: (f32, f32) = (240.0, 360.0);
 /// Narrowest picture of an episode; the columns share what is left.
 const EPISODE_MIN: f32 = 270.0;
@@ -78,6 +75,10 @@ pub struct State {
     status: String,
     kind: String,
     sort: String,
+    /// The sort order is turned around.
+    reversed: bool,
+    /// The line with the search and the filters is open.
+    filters_open: bool,
     unplayed: bool,
     /// The Favorites tab is open: Jellyfin favorites from every library.
     favorites: bool,
@@ -100,7 +101,10 @@ impl Default for State {
             year: ALL_YEARS.to_owned(),
             status: ALL_STATUSES.to_owned(),
             kind: ALL_TYPES.to_owned(),
-            sort: SORTS[0].to_owned(),
+            // What is new comes first.
+            sort: SORTS[2].to_owned(),
+            reversed: false,
+            filters_open: false,
             unplayed: false,
             favorites: false,
             generation: 0,
@@ -119,6 +123,8 @@ pub enum Filter {
     Status(String),
     Kind(String),
     Sort(String),
+    /// Turns the order around.
+    Reverse,
     Unplayed(bool),
     /// Opens the Favorites tab; picking a library closes it again.
     Favorites,
@@ -132,6 +138,9 @@ pub enum Msg {
     SearchChanged(String),
     Search,
     Filter(Filter),
+    /// Shows a library or the favorites, from whatever page the tab was pressed on.
+    Tab(Filter),
+    ToggleFilters,
     View(ViewConfig),
     Open(LibraryItem),
     CloseDetail,
@@ -163,6 +172,10 @@ pub enum Msg {
 }
 
 impl State {
+    pub fn libraries(&self) -> &[Library] {
+        &self.libraries
+    }
+
     fn apply(&mut self, filter: Filter) {
         match filter {
             Filter::Library(v) => {
@@ -177,7 +190,11 @@ impl State {
             Filter::Year(v) => self.year = v,
             Filter::Status(v) => self.status = v,
             Filter::Kind(v) => self.kind = v,
-            Filter::Sort(v) => self.sort = v,
+            Filter::Sort(v) => {
+                self.sort = v;
+                self.reversed = false;
+            }
+            Filter::Reverse => self.reversed = !self.reversed,
             Filter::Unplayed(v) => self.unplayed = v,
         }
     }
@@ -188,9 +205,30 @@ impl State {
             library_id: None,
             favorites_only: false,
             sort: LibrarySort::default(),
+            reversed: false,
             ..self.query()
         };
         query != LibraryQuery::default()
+    }
+
+    /// How many choices narrow the list.
+    fn active_filters(&self) -> usize {
+        [
+            !self.search.trim().is_empty(),
+            self.genre != ALL_GENRES,
+            self.year != ALL_YEARS,
+            self.status != ALL_STATUSES,
+            self.kind != ALL_TYPES,
+            self.unplayed,
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+    }
+
+    /// Whether the usual order of the chosen sort runs upwards, and it is not turned around.
+    fn ascending(&self) -> bool {
+        (self.sort == SORTS[0]) != self.reversed
     }
 
     /// Whether the list has every title of every library.
@@ -225,6 +263,7 @@ impl State {
                 "Rating" => LibrarySort::Rating,
                 _ => LibrarySort::Name,
             },
+            reversed: self.reversed,
             start: 0,
             limit: None,
         }
@@ -332,6 +371,15 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.library.apply(filter);
             return load(app);
         }
+        Msg::Tab(filter) => {
+            app.library.apply(filter);
+            if app.page != Page::Library {
+                return Task::done(Message::Navigate(Page::Library));
+            }
+            app.view_changed();
+            return load(app);
+        }
+        Msg::ToggleFilters => app.library.filters_open = !app.library.filters_open,
         Msg::View(view) => {
             app.library.view = view;
             app.remember(|config| config.ui.library = view);
@@ -488,6 +536,7 @@ fn set_favorite_shown(app: &mut App, id: &str, favorite: bool) {
     if let Some(detail) = app.library.detail.as_mut().filter(|d| d.item.id == id) {
         detail.item.favorite = favorite;
     }
+    hero::set_favorite_shown(app, id, favorite);
     for row in app.library.rows.iter_mut().filter(|r| r.item.id == id) {
         row.item.favorite = favorite;
     }
@@ -563,83 +612,178 @@ fn fixed(values: &[&str]) -> Vec<String> {
 }
 
 /// Head of the library: title, search, libraries as tabs, filters and the view switch.
-fn toolbar(state: &State, shown: usize) -> Element<'_, Msg> {
-    let libraries = with_all(
+/// Tabs for the libraries, the favorites and the downloads. The Downloads page shows them too.
+pub fn tabs(app: &App) -> Element<'_, Message> {
+    let state = &app.library;
+    let here = app.page == Page::Library;
+    let show = |filter| Message::Library(Msg::Tab(filter));
+    let on = |name: &str| here && !state.favorites && state.library == name;
+    let all = || Filter::Library(ALL_LIBRARIES.to_owned());
+    let mut items = Vec::new();
+    match state.libraries.as_slice() {
+        [] => items.push((
+            Icon::Library,
+            "All titles".to_owned(),
+            on(ALL_LIBRARIES),
+            show(all()),
+        )),
+        // A single library is everything there is.
+        [only] => items.push((
+            library_icon(only),
+            only.name.clone(),
+            here && !state.favorites,
+            show(all()),
+        )),
+        libraries => {
+            items.push((Icon::Grid, "All".to_owned(), on(ALL_LIBRARIES), show(all())));
+            // Many libraries only fit a pick list, see below.
+            if libraries.len() <= TABS {
+                items.extend(libraries.iter().map(|library| {
+                    (
+                        library_icon(library),
+                        library.name.clone(),
+                        on(&library.name),
+                        show(Filter::Library(library.name.clone())),
+                    )
+                }));
+            }
+        }
+    }
+    items.push((
+        Icon::Heart,
+        FAVORITES.to_owned(),
+        here && state.favorites,
+        show(Filter::Favorites),
+    ));
+    items.push((
+        Icon::Download,
+        "Downloads".to_owned(),
+        app.page == Page::Downloads,
+        Message::Navigate(Page::Downloads),
+    ));
+    let from = match (app.page, app.previous) {
+        (Page::Library, Page::Downloads) => Some(items.len() - 1),
+        (Page::Downloads, Page::Library) if state.favorites => Some(items.len() - 2),
+        (Page::Downloads, Page::Library) => {
+            let named = state.libraries.iter().position(|l| l.name == state.library);
+            Some(
+                named
+                    .filter(|_| state.libraries.len() > 1)
+                    .map_or(0, |i| i + 1),
+            )
+        }
+        _ => None,
+    };
+    let tabs = ui::page_tabs(items, from);
+    if state.libraries.len() <= TABS {
+        return tabs;
+    }
+    let names = with_all(
         ALL_LIBRARIES,
         state.libraries.iter().map(|l| l.name.clone()),
     );
+    let pick = ui::pick(names, Some(state.library.clone()), |name| {
+        Message::Library(Msg::Tab(Filter::Library(name)))
+    });
+    row![tabs, pick].spacing(theme::S3).align_y(Center).into()
+}
+
+/// As many libraries still fit as tabs.
+const TABS: usize = 5;
+
+fn library_icon(library: &Library) -> Icon {
+    match library.collection_type.as_deref() {
+        Some("movies") => Icon::Film,
+        _ => Icon::Television,
+    }
+}
+
+/// How the list is sorted, and the button that opens the filters.
+fn sorting(state: &State) -> Element<'_, Msg> {
+    let (glyph, order) = if state.ascending() {
+        (Icon::ArrowUp, "Ascending")
+    } else {
+        (Icon::ArrowDown, "Descending")
+    };
+    let filters = match state.active_filters() {
+        0 => "Filters".to_owned(),
+        count => format!("Filters · {count}"),
+    };
+    let tool = |glyph, label: String, lit: bool, message| {
+        button(
+            row![
+                ui::icon(glyph, 15.0, theme::TEXT_2),
+                text(label).size(theme::T_SMALL).font(theme::MEDIUM),
+            ]
+            .spacing(theme::S2)
+            .align_y(Center),
+        )
+        .padding([8, 13])
+        .style(theme::option(lit))
+        .on_press(message)
+    };
+    row![
+        choice(fixed(&SORTS), &state.sort, Filter::Sort),
+        tool(glyph, order.to_owned(), false, Msg::Filter(Filter::Reverse)),
+        tool(
+            Icon::Filter,
+            filters,
+            state.filters_open || state.active_filters() > 0,
+            Msg::ToggleFilters
+        ),
+    ]
+    .spacing(theme::S2)
+    .align_y(Center)
+    .into()
+}
+
+/// The search, the filters and the view.
+fn filters(state: &State, shown: usize) -> Element<'_, Msg> {
     let genres = with_all(ALL_GENRES, state.filters.genres.iter().cloned());
     let years = with_all(ALL_YEARS, state.filters.years.iter().map(i32::to_string));
     let search = text_input("Search your library", &state.search)
         .on_input(Msg::SearchChanged)
         .on_submit(Msg::Search)
-        .size(theme::T_BODY)
+        .size(theme::T_SMALL)
         .padding([8, 12])
-        .width(300)
+        .width(230)
         .style(theme::input);
     let count = match shown {
         1 => "1 title".to_owned(),
         n => format!("{n} titles"),
     };
-    let favorites = (
-        FAVORITES.to_owned(),
-        state.favorites,
-        Msg::Filter(Filter::Favorites),
-    );
-    // A few libraries show as tabs, many only fit a pick list. Favorites stays a tab after
-    // them either way.
-    let library: Element<'_, Msg> = if libraries.len() <= 6 {
-        let tabs = libraries.into_iter().map(|name| {
-            let active = name == state.library && !state.favorites;
-            (name.clone(), active, Msg::Filter(Filter::Library(name)))
-        });
-        ui::tabs(tabs.chain([favorites]), theme::WATCH)
-    } else {
-        row![
-            choice(libraries, &state.library, Filter::Library),
-            ui::tabs([favorites], theme::WATCH),
-        ]
-        .spacing(theme::S5)
-        .align_y(Center)
-        .into()
-    };
-    let head = row![library, ui::spacer(), ui::muted(count), search]
-        .spacing(theme::S4)
-        .align_y(Center);
-    let filters = row![
-        row![
-            choice(genres, &state.genre, Filter::Genre),
-            choice(years, &state.year, Filter::Year),
-            choice(fixed(&STATUSES), &state.status, Filter::Status),
-            choice(fixed(&TYPES), &state.kind, Filter::Kind),
-            ui::chip(
-                "Unwatched",
-                state.unplayed,
-                Msg::Filter(Filter::Unplayed(!state.unplayed)),
-                theme::WATCH,
-            ),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center)
-        .wrap()
-        .vertical_spacing(theme::S2),
-        ui::spacer(),
-        row![
-            ui::muted("Sort by"),
-            choice(fixed(&SORTS), &state.sort, Filter::Sort),
-            ui::view_controls(state.view, true, Msg::View),
-        ]
-        .spacing(theme::S2)
-        .align_y(Center),
+    let choices = row![
+        search,
+        choice(genres, &state.genre, Filter::Genre),
+        choice(years, &state.year, Filter::Year),
+        choice(fixed(&STATUSES), &state.status, Filter::Status),
+        choice(fixed(&TYPES), &state.kind, Filter::Kind),
+        ui::chip(
+            "Unwatched",
+            state.unplayed,
+            Msg::Filter(Filter::Unplayed(!state.unplayed)),
+            theme::WATCH,
+        ),
+    ]
+    .spacing(theme::S2)
+    .align_y(Center)
+    .wrap()
+    .vertical_spacing(theme::S2);
+    let view = row![
+        ui::muted(count),
+        ui::view_controls(state.view, true, Msg::View)
     ]
     .spacing(theme::S3)
     .align_y(Center);
-    column![head, filters].spacing(theme::S3).into()
+    row![container(choices).width(Fill), view]
+        .spacing(theme::S4)
+        .align_y(Center)
+        .into()
 }
 
 /// Round mark on a poster.
 fn poster_mark<'a>(glyph: Icon, color: Color, background: Color) -> Element<'a, Msg> {
-    container(center(ui::icon(glyph, 12.0, color)).width(22).height(22))
+    container(center(ui::icon(glyph, 14.0, color)).width(26).height(26))
         .style(theme::solid(background, theme::PILL))
         .into()
 }
@@ -660,7 +804,18 @@ fn entry_summary(entry: &ListEntry) -> String {
 /// What Jellyfin knows about watching a title: episodes left, or a check once it is done.
 fn watch_mark<'a>(item: &LibraryItem) -> Element<'a, Msg> {
     match item.unplayed_count.filter(|c| *c > 0) {
-        Some(count) => ui::badge_row(count.to_string(), theme::WATCH),
+        Some(count) => {
+            // Three digits would grow into the picture.
+            let count = if count > 99 {
+                "99+".to_owned()
+            } else {
+                count.to_string()
+            };
+            container(text(count).size(theme::T_SMALL).font(theme::SEMIBOLD))
+                .padding([4, 9])
+                .style(theme::count)
+                .into()
+        }
         None if item.played => poster_mark(Icon::Check, theme::BG, theme::OK),
         None => Space::new().into(),
     }
@@ -698,6 +853,14 @@ fn entry_line<'a>(entry: &ListEntry, max: usize) -> Element<'a, Msg> {
     .into()
 }
 
+fn title_size(size: ViewSize) -> f32 {
+    match size {
+        ViewSize::Small => theme::T_SMALL,
+        ViewSize::Medium => theme::T_BODY,
+        ViewSize::Large => theme::T_CARD,
+    }
+}
+
 fn poster_card<'a>(
     app: &'a App,
     row_data: &'a LibraryRow,
@@ -708,47 +871,44 @@ fn poster_card<'a>(
     let key = item.has_poster.then(|| ImageKey::Poster(item.id.clone()));
     let image = ui::picture(&app.images, key, width, height, want);
     let image = ui::with_progress(image, watched_share(item), (width, height), theme::WATCH);
-    let title_size = match size {
-        ViewSize::Small => theme::T_SMALL,
-        ViewSize::Medium => theme::T_BODY,
-        ViewSize::Large => theme::T_CARD,
-    };
+    let title_size = title_size(size);
     // Roughly what fits on one line of the card at this font size.
-    let fits = (width / (title_size * 0.5)) as usize;
+    let fits = (width / (title_size * 0.56)) as usize;
     let subtitle: Element<'a, Msg> = match (&row_data.entry, item.year) {
         (Some(entry), _) => entry_line(entry, (width / 7.0) as usize),
         (None, Some(year)) => ui::muted(year.to_string()),
         (None, None) => ui::muted(""),
     };
-    button(
-        column![
-            // Top right the state in Jellyfin, bottom left the connection to AniList.
-            stack![
-                image,
-                container(watch_mark(item))
-                    .width(width)
-                    .padding(6)
-                    .align_right(width),
-                container(track_mark(row_data, theme::alpha(theme::BG, 0.82)))
-                    .width(width)
-                    .height(height)
-                    .padding(6)
-                    .align_y(Bottom),
-            ],
-            column![
-                text(ui::ellipsize(&item.name, fits))
-                    .size(title_size)
-                    .font(theme::MEDIUM),
-                subtitle,
-            ]
-            .spacing(2),
-        ]
-        .spacing(theme::S2),
-    )
-    .padding(CARD_PADDING)
-    .style(theme::card_button)
-    .on_press(Msg::Open(item.clone()))
-    .into()
+    let open = |content| {
+        button(content)
+            .padding(0)
+            .style(theme::bare)
+            .on_press(Msg::Open(item.clone()))
+    };
+    // Top right the state in Jellyfin, bottom left the connection to AniList.
+    let picture = open(Element::from(stack![
+        image,
+        container(watch_mark(item))
+            .width(width)
+            .padding(theme::S2)
+            .align_right(width),
+        container(track_mark(row_data, theme::alpha(theme::BG, 0.82)))
+            .width(width)
+            .height(height)
+            .padding(theme::S2)
+            .align_y(Bottom),
+    ]));
+    let words = column![
+        text(ui::ellipsize(&item.name, fits))
+            .size(title_size)
+            .font(theme::MEDIUM)
+            .wrapping(text::Wrapping::None),
+        subtitle,
+    ]
+    .spacing(3);
+    column![motion::lift(picture), open(words.into()).width(width)]
+        .spacing(theme::S2 + 2.0)
+        .into()
 }
 
 /// One title as a row: poster, name and facts, then the state on AniList and in Jellyfin.
@@ -864,68 +1024,83 @@ fn grid<'a>(app: &'a App, rows: Vec<&'a LibraryRow>) -> Element<'a, Msg> {
     if view.mode == ViewMode::List {
         let lines: Vec<Element<'a, Msg>> =
             rows.iter().map(|r| list_row(app, r, view.size)).collect();
-        return ui::remembered_scroll(
-            ui::PAGE_SCROLL,
-            container(
-                container(ui::divided(lines))
-                    .padding(theme::S1)
-                    .width(Fill)
-                    .style(theme::surface),
-            )
-            // The grid moves out by the card inset; the list lines up with the toolbar.
-            .padding(iced::Padding {
-                top: 0.0,
-                right: CARD_PADDING,
-                bottom: theme::S6,
-                left: CARD_PADDING,
-            }),
-            Msg::Scrolled,
-        );
+        return container(ui::divided(lines))
+            .padding(theme::S1)
+            .width(Fill)
+            .style(theme::surface)
+            .into();
     }
-    responsive(move |size| {
-        let card = card_size(view.size).0 + 2.0 * CARD_PADDING;
-        let columns = (((size.width + GAP) / (card + GAP)).floor() as usize).max(1);
-        // The covers grow into what is left of the line, so the grid reaches both edges.
-        let line = size.width - GAP * (columns - 1) as f32;
-        let width = (line / columns as f32 - 2.0 * CARD_PADDING).floor();
-        let cover = (width, (width * 1.5).floor());
-        let lines = rows.chunks(columns).map(|chunk| {
-            row(chunk.iter().map(|r| poster_card(app, r, view.size, cover)))
-                .spacing(GAP)
-                .into()
+    // The covers grow into what is left of the line, so the grid reaches both edges.
+    let line = app.size.width - 2.0 * ui::PAGE_PADDING;
+    let (columns, width) = ui::fit(line, card_size(view.size).0, 0.0, GAP);
+    let cover = (width, (width * 1.5).floor());
+    let height = card_height(cover.1, view.size);
+    // A large library has far more cards than fit the window, and every movement of the page
+    // builds the view anew. So only the lines near the window get their cards.
+    let shown = lines_shown(app.scroll_of(ui::PAGE_SCROLL), app.size.height, height);
+    let settled = app.settled();
+    let lines = rows.chunks(columns).enumerate().map(|(line, chunk)| {
+        if !shown.contains(&line) {
+            return Space::new().height(height).into();
+        }
+        let cards = chunk.iter().enumerate().map(|(place, r)| {
+            let card = container(poster_card(app, r, view.size, cover)).height(height);
+            // The first cards come in as a wave from the top left. Those that scroll into
+            // view later are just there.
+            motion::rise_unless(settled, card, line * 3 + place)
         });
-        ui::remembered_scroll(
-            ui::PAGE_SCROLL,
-            column(lines)
-                .spacing(theme::S3)
-                .width(Fill)
-                .padding(iced::padding::bottom(theme::S6)),
-            Msg::Scrolled,
-        )
-    })
-    .into()
+        row(cards).spacing(GAP).into()
+    });
+    column(lines).spacing(LINE_GAP).width(Fill).into()
+}
+
+/// Gap between two lines of the grid.
+const LINE_GAP: f32 = theme::S5;
+
+/// Height of a card: the cover and two lines of text. It is fixed, so the lines that are not
+/// built take the same room.
+fn card_height(cover: f32, size: ViewSize) -> f32 {
+    const LINE: f32 = 1.3;
+    (cover + theme::S2 + 2.0 + (title_size(size) + theme::T_SMALL) * LINE + 5.0).ceil()
+}
+
+/// The lines of the grid that are in the window or close to it. The toolbar above the grid
+/// only makes the margin a little larger.
+fn lines_shown(scrolled: f32, window: f32, height: f32) -> std::ops::Range<usize> {
+    const MARGIN: usize = 2;
+    let pitch = height + LINE_GAP;
+    // The toolbar and the bar push the grid down, by less than one line.
+    let first = (scrolled / pitch) as usize;
+    let last = ((scrolled + window) / pitch) as usize;
+    first.saturating_sub(MARGIN + 1)..last + MARGIN + 1
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let rows = visible(app);
-    let page: Element<'_, Msg> = column![
-        container(toolbar(&app.library, rows.len())).padding(iced::Padding {
-            top: theme::S2,
-            right: ui::PAGE_PADDING,
-            bottom: 0.0,
-            left: ui::PAGE_PADDING,
-        }),
-        // The cards have their own inset, so the grid moves out by it.
-        container(grid(app, rows)).padding(iced::Padding {
-            top: 0.0,
-            right: ui::PAGE_PADDING - CARD_PADDING,
-            bottom: 0.0,
-            left: ui::PAGE_PADDING - CARD_PADDING,
-        }),
+    let state = &app.library;
+    let head = row![
+        tabs(app),
+        ui::spacer(),
+        sorting(state).map(Message::Library)
     ]
     .spacing(theme::S4)
-    .into();
-    page.map(Message::Library)
+    .align_y(Center);
+    let filters = state
+        .filters_open
+        .then(|| motion::rise(filters(state, rows.len()).map(Message::Library), 0));
+    // Always a column, so opening the filters leaves the grid its widget state.
+    column![
+        column![head].push(filters).spacing(theme::S3),
+        grid(app, rows).map(Message::Library),
+    ]
+    .spacing(theme::S5)
+    .padding(iced::Padding {
+        top: 0.0,
+        right: ui::PAGE_PADDING,
+        bottom: theme::S6,
+        left: ui::PAGE_PADDING,
+    })
+    .into()
 }
 
 fn episode_card<'a>(
@@ -1431,7 +1606,14 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
     let header = row![
         ui::picture(&app.images, poster_key, POSTER.0, POSTER.1, want),
         column![
-            ui::title_art(&app.images, &item.id, &item.name, want),
+            ui::title_art(
+                &app.images,
+                &item.id,
+                &item.name,
+                iced::Size::new(440.0, 150.0),
+                1.0,
+                want,
+            ),
             ui::facts(facts),
             row![
                 ui::icon_label(
@@ -1493,7 +1675,7 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                 theme::ghost_button,
             ))
             .padding(iced::Padding {
-                top: topbar::height(app) + theme::S2,
+                top: topbar::HEIGHT,
                 right: ui::PAGE_PADDING,
                 bottom: 0.0,
                 left: ui::PAGE_PADDING,
@@ -1542,7 +1724,11 @@ mod tests {
     #[test]
     fn query_reflects_filters_and_ignores_all() {
         let mut state = State::default();
-        assert_eq!(state.query(), LibraryQuery::default());
+        let everything = LibraryQuery {
+            sort: LibrarySort::DateAdded,
+            ..LibraryQuery::default()
+        };
+        assert_eq!(state.query(), everything);
         state.genre = "Fantasy".into();
         state.year = "2023".into();
         state.kind = "Movies".into();
@@ -1600,6 +1786,38 @@ mod tests {
         app.library.genre = "Action".into();
         let _ = update(&mut app, Msg::Loaded(2, Ok(all[..1].to_vec())));
         assert_eq!(app.library.filters.years, [2023, 2016]);
+    }
+
+    #[test]
+    fn only_lines_near_the_window_are_built() {
+        let height = card_height(306.0, ViewSize::Medium);
+        let top = lines_shown(0.0, 800.0, height);
+        assert_eq!(top.start, 0);
+        assert!((4..8).contains(&top.end), "{top:?}");
+        let middle = lines_shown(20_000.0, 800.0, height);
+        assert!(middle.start > 40 && middle.len() < 10, "{middle:?}");
+        let pitch = height + LINE_GAP;
+        assert!(middle.start as f32 * pitch < 20_000.0);
+        assert!(middle.end as f32 * pitch > 20_800.0);
+    }
+
+    #[test]
+    fn a_new_sort_starts_in_its_usual_order() {
+        let mut state = State::default();
+        assert_eq!(state.query().sort, LibrarySort::DateAdded);
+        assert!(!state.ascending(), "newest first");
+        assert!(state.shows_everything(), "the order hides nothing");
+        state.apply(Filter::Reverse);
+        assert!(state.ascending() && state.query().reversed);
+        assert!(state.shows_everything());
+
+        state.apply(Filter::Sort("Name".into()));
+        assert!(state.ascending() && !state.query().reversed, "A to Z");
+        state.apply(Filter::Reverse);
+        assert!(!state.ascending());
+        assert_eq!(state.active_filters(), 0);
+        state.apply(Filter::Unplayed(true));
+        assert_eq!(state.active_filters(), 1);
     }
 
     #[test]

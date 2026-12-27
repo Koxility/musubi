@@ -59,9 +59,17 @@ pub enum Icon {
     Inbox,
     /// A storehouse: Kura.
     Storehouse,
+    /// A trailer.
+    Clapper,
+    Film,
+    Television,
+    Filter,
+    ArrowUp,
+    ArrowDown,
+    ChevronDown,
 }
 
-const ALL: [Icon; 47] = [
+const ALL: [Icon; 54] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipPrevious,
@@ -109,6 +117,13 @@ const ALL: [Icon; 47] = [
     Icon::Menu,
     Icon::Inbox,
     Icon::Storehouse,
+    Icon::Clapper,
+    Icon::Film,
+    Icon::Television,
+    Icon::Filter,
+    Icon::ArrowUp,
+    Icon::ArrowDown,
+    Icon::ChevronDown,
 ];
 
 /// Heart for Jellyfin favorites, drawn as an outline or filled.
@@ -257,6 +272,21 @@ impl Icon {
             Self::More => format!(
                 r#"<circle {FILL} cx="5.5" cy="12" r="1.7"/><circle {FILL} cx="12" cy="12" r="1.7"/><circle {FILL} cx="18.5" cy="12" r="1.7"/>"#
             ),
+            Self::Clapper => stroke(
+                "M4 11h16v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18zM4 11L3.4 7.6 18.8 4.5l.7 3.4zM8.4 6.6l2.3 3.1M13.3 5.6l2.3 3.1",
+            ),
+            Self::Film => stroke(
+                "M5.5 4.5h13A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V6a1.5 1.5 0 0 1 1.5-1.5zM8 4.5v15M16 4.5v15M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4",
+            ),
+            Self::Television => stroke(
+                "M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5zM8.5 20.5h7M10.5 8.5v5l4-2.5z",
+            ),
+            Self::Filter => stroke(
+                "M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+            ),
+            Self::ArrowUp => stroke("M12 19V5.5M6 11.5l6-6 6 6"),
+            Self::ArrowDown => stroke("M12 5v13.5M6 12.5l6 6 6-6"),
+            Self::ChevronDown => stroke("M6 9.5l6 6 6-6"),
             Self::Storehouse => stroke(
                 "M3 9.5L12 4l9 5.5M4.5 9.5h15M6 9.5v10M18 9.5v10M4.5 19.5h15M9.5 19.5V13h5v6.5M12 13v6.5",
             ),

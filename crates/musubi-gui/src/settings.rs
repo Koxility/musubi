@@ -3,11 +3,11 @@
 use iced::widget::{Column, column, container, responsive, row, slider, text};
 use iced::{Center, Element, Fill, Shrink, Task};
 use musubi_core::domain::{KuraAccount, SegmentKind};
-use musubi_core::{Config, PlayerConfig, Service, SkipMode};
+use musubi_core::{BannerSource, Config, PlayerConfig, Service, SkipMode};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, VERSION};
-use crate::{logo, quick_connect, setup, theme, ui, updates, whats_new, window};
+use crate::{hero, logo, motion, quick_connect, setup, theme, ui, updates, whats_new, window};
 
 /// Whoever answers the online lookup of skip times.
 const SKIP_TIMES_URL: &str = "https://theintrodb.org";
@@ -34,6 +34,9 @@ pub struct State {
     threshold: f64,
     ask_for_score: bool,
     keep_running: bool,
+    reduce_motion: bool,
+    banner: BannerSource,
+    banner_trailers: bool,
     autostart: bool,
     player: PlayerConfig,
     notify: bool,
@@ -62,6 +65,9 @@ impl State {
         self.threshold = config.sync.watched_threshold * 100.0;
         self.ask_for_score = config.sync.ask_for_score;
         self.keep_running = config.ui.keep_running;
+        self.reduce_motion = config.ui.reduce_motion;
+        self.banner = config.ui.banner.clone();
+        self.banner_trailers = config.ui.banner_trailers;
         self.player = config.player;
         self.notify = config.notifications.new_episodes;
         self.notify_on_server = config.notifications.on_server;
@@ -72,6 +78,9 @@ impl State {
         config.sync.watched_threshold = self.threshold / 100.0;
         config.sync.ask_for_score = self.ask_for_score;
         config.ui.keep_running = self.keep_running;
+        config.ui.reduce_motion = self.reduce_motion;
+        config.ui.banner = self.banner.clone();
+        config.ui.banner_trailers = self.banner_trailers;
         config.player = self.player;
         config.notifications.new_episodes = self.notify;
         config.notifications.on_server = self.notify_on_server;
@@ -92,6 +101,9 @@ pub enum Edit {
     Autoplay(bool),
     AskForScore(bool),
     KeepRunning(bool),
+    ReduceMotion(bool),
+    Banner(BannerSource),
+    BannerTrailers(bool),
     Autostart(bool),
     Notify(bool),
     NotifyOnServer(bool),
@@ -137,6 +149,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::KuraKey(v) => s.kura_key = v,
                 Edit::AutoSync(v) => s.auto_sync = v,
                 Edit::Threshold(v) => s.threshold = v,
+                Edit::ReduceMotion(v) => s.reduce_motion = v,
+                Edit::Banner(v) => s.banner = v,
+                Edit::BannerTrailers(v) => s.banner_trailers = v,
                 Edit::Autoplay(v) => s.player.autoplay_next = v,
                 Edit::AskForScore(v) => s.ask_for_score = v,
                 Edit::KeepRunning(v) => s.keep_running = v,
@@ -252,9 +267,16 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 .and_then(|()| core.set_autostart(app.settings.autostart));
             match result {
                 Ok(()) => {
+                    let banner = app.config.ui.banner.clone();
                     app.config = core.config();
+                    motion::set_reduced(app.config.ui.reduce_motion);
                     app.toast("Settings saved", true);
-                    return window::update_tray(app);
+                    let tray = window::update_tray(app);
+                    // Another library means other titles.
+                    if app.config.ui.banner == banner {
+                        return tray;
+                    }
+                    return Task::batch([tray, hero::load(app)]);
                 }
                 Err(error) => app.toast(error.to_string(), false),
             }
@@ -623,6 +645,62 @@ fn background(s: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// The entries of the pick list for the banner that are not a library.
+const BANNER_AUTO: &str = "Anime library";
+const BANNER_ALL: &str = "All libraries";
+
+fn appearance(app: &App) -> Element<'_, Msg> {
+    let s = &app.settings;
+    let libraries = app.library.libraries();
+    let selected = match &s.banner {
+        BannerSource::Auto => BANNER_AUTO.to_owned(),
+        BannerSource::All => BANNER_ALL.to_owned(),
+        // A library that is gone counts as all of them.
+        BannerSource::Library(id) => libraries
+            .iter()
+            .find(|l| l.id == *id)
+            .map_or_else(|| BANNER_ALL.to_owned(), |l| l.name.clone()),
+    };
+    let names: Vec<String> = [BANNER_AUTO, BANNER_ALL]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(libraries.iter().map(|l| l.name.clone()))
+        .collect();
+    let source = ui::pick(names, Some(selected), move |name| {
+        let library = libraries.iter().find(|l| l.name == name);
+        Msg::Edit(Edit::Banner(match (name.as_str(), library) {
+            (BANNER_AUTO, _) => BannerSource::Auto,
+            (_, Some(library)) => BannerSource::Library(library.id.clone()),
+            _ => BannerSource::All,
+        }))
+    });
+    column![
+        ui::heading("Appearance"),
+        row![
+            text("Titles in the banner on Home")
+                .size(theme::T_BODY)
+                .width(Fill),
+            source,
+        ]
+        .spacing(theme::S4)
+        .align_y(iced::Center),
+        ui::setting(
+            "Play trailers in the banner",
+            Some("Silently, and only where your server has a trailer file."),
+            s.banner_trailers,
+            |v| Msg::Edit(Edit::BannerTrailers(v))
+        ),
+        ui::setting(
+            "Reduce motion",
+            Some("Changes show at once, and the banner waits for you to move on."),
+            s.reduce_motion,
+            |v| Msg::Edit(Edit::ReduceMotion(v))
+        ),
+    ]
+    .spacing(theme::S4)
+    .into()
+}
+
 fn stacked(parts: Vec<Element<'_, Msg>>) -> Column<'_, Msg> {
     column(parts.into_iter().map(ui::card)).spacing(theme::S4)
 }
@@ -633,7 +711,7 @@ fn cards(app: &App) -> Element<'_, Msg> {
     responsive(move |size| {
         let s = &app.settings;
         let accounts = stacked(vec![jellyfin(app), anilist(app), kura(app), background(s)]);
-        let preferences = stacked(vec![sync(s), player(s), notifications(s)]);
+        let preferences = stacked(vec![appearance(app), sync(s), player(s), notifications(s)]);
         if size.width >= TWO_COLUMNS {
             row![accounts.width(Fill), preferences.width(Fill)]
                 .spacing(theme::S4)
@@ -644,6 +722,21 @@ fn cards(app: &App) -> Element<'_, Msg> {
     })
     .height(Shrink)
     .into()
+}
+
+/// Floats over the page, so saving is in reach from every card.
+pub fn save_button<'a>() -> Element<'a, Message> {
+    let save: Element<'a, Msg> = ui::primary("Save settings", Msg::Save);
+    let save = motion::pop(
+        container(save).padding(theme::S2).style(theme::dialog),
+        iced::Vector::new(0.0, 40.0),
+    );
+    // In the corner it hides the least; toasts show above it.
+    container(save.map(Message::Settings))
+        .align_right(Fill)
+        .align_bottom(Fill)
+        .padding(theme::S5)
+        .into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -657,22 +750,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 left: ui::PAGE_PADDING,
             })
     };
-    // Stays in place, so saving is in reach from every card.
     let header: Element<'_, Msg> = ui::page_header(
         "Settings",
         None,
-        vec![
-            ui::quiet("Run setup again", Msg::RunSetup),
-            ui::primary("Save settings", Msg::Save),
-        ],
+        vec![ui::quiet("Run setup again", Msg::RunSetup)],
     );
     let body: Element<'_, Message> =
         column![cards(app).map(Message::Settings), ui::divider(), about(app)]
             .spacing(theme::S4)
             .into();
     column![
-        sides(header.map(Message::Settings), theme::S5, theme::S4),
-        ui::scroll(sides(body, 0.0, theme::S6)),
+        sides(header.map(Message::Settings), 0.0, theme::S4),
+        // Clear of the button that floats over the end of the page.
+        sides(body, 0.0, theme::S6 + theme::S7),
     ]
     .into()
 }

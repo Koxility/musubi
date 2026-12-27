@@ -3,7 +3,7 @@
 use std::fmt;
 
 use iced::widget::{
-    Space, button, center, column, container, pick_list, responsive, row, stack, text, text_input,
+    Space, button, column, container, pick_list, responsive, row, stack, text, text_input,
 };
 use iced::{Bottom, Center, Element, Fill, Task};
 use musubi_core::domain::{
@@ -15,7 +15,7 @@ use musubi_core::{ViewConfig, ViewMode, ViewSize};
 use crate::app::{App, Message};
 use crate::icons::Icon;
 use crate::images::ImageKey;
-use crate::{library, theme, ui};
+use crate::{library, motion, theme, ui};
 
 /// Inset of the cards, so the hover surface shows around the cover.
 const CARD_PADDING: f32 = 6.0;
@@ -287,7 +287,6 @@ pub enum EditorEdit {
 pub enum Msg {
     WantImage(ImageKey),
     /// The overview or a list moved.
-    Scrolled(ui::Scrolled),
     Refreshed(Result<(), String>),
     Tab(Tab),
     Search(String),
@@ -418,7 +417,6 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.anilist.loading = false;
             app.report(result);
         }
-        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Tab(tab) => app.anilist.tab = tab,
         Msg::Search(value) => app.anilist.search = value,
         Msg::StatusFilter(status) => app.anilist.status = status,
@@ -728,7 +726,7 @@ fn entry_card<'a>(
         .spacing(theme::S2),
     )
     .padding(CARD_PADDING)
-    .style(theme::card_button)
+    .style(theme::bare)
     .on_press(Msg::OpenShow(Box::new(entry.clone())));
     let behind = entry.episodes_behind();
     let mut marks = row![ui::icon_button(
@@ -746,7 +744,7 @@ fn entry_card<'a>(
         marks = marks.push(plus_one(entry));
     }
     let side = cover_size.0 + 2.0 * CARD_PADDING;
-    stack![
+    let card = stack![
         base,
         container(marks).padding(CARD_PADDING + 6.0).width(side)
     ]
@@ -756,8 +754,8 @@ fn entry_card<'a>(
             .height(cover_size.1 + CARD_PADDING)
             .padding(CARD_PADDING + 8.0)
             .align_y(Bottom)
-    }))
-    .into()
+    }));
+    motion::lift(card)
 }
 
 /// Grid of cards that share the whole width. They have their own inset, so the grid hangs
@@ -767,10 +765,11 @@ fn card_grid<'a>(app: &'a App, entries: Vec<&'a ListEntry>, size: ViewSize) -> E
         let min = cover_size(size);
         let (columns, width) = ui::fit(space.width, min.0, CARD_PADDING, theme::S2);
         let cover = (width, (width * min.1 / min.0).floor());
-        let lines = entries.chunks(columns).map(|line| {
-            row(line.iter().map(|e| entry_card(app, e, size, cover)))
-                .spacing(theme::S2)
-                .into()
+        let lines = entries.chunks(columns).enumerate().map(|(index, line)| {
+            let cards = line.iter().enumerate().map(|(place, entry)| {
+                motion::rise(entry_card(app, entry, size, cover), index * 3 + place)
+            });
+            row(cards).spacing(theme::S2).into()
         });
         column(lines).spacing(theme::S3).into()
     })
@@ -866,7 +865,10 @@ fn overview(app: &App) -> Element<'_, Msg> {
     let state = &app.anilist;
     if state.anime.is_empty() && state.manga.is_empty() {
         return if state.loading {
-            center(ui::muted("Loading your lists…")).into()
+            container(ui::muted("Loading your lists…"))
+                .center_x(Fill)
+                .padding([140.0, 0.0])
+                .into()
         } else {
             ui::empty_state(
                 Icon::List,
@@ -875,13 +877,10 @@ fn overview(app: &App) -> Element<'_, Msg> {
             )
         };
     }
-    ui::remembered_scroll(
-        ui::PAGE_SCROLL,
-        column![overview_numbers(app), overview_sections(app)]
-            .spacing(theme::S5)
-            .padding(BODY),
-        Msg::Scrolled,
-    )
+    column![overview_numbers(app), overview_sections(app)]
+        .spacing(theme::S5)
+        .padding(BODY)
+        .into()
 }
 
 /// Column widths of the lists, shared by head and rows.
@@ -1132,7 +1131,7 @@ fn list_view(app: &App) -> Element<'_, Msg> {
         body = body.push(ui::section(heading.into(), content));
     }
     let list: Element<'_, Msg> = if any {
-        ui::remembered_scroll(ui::PAGE_SCROLL, body, Msg::Scrolled)
+        body.into()
     } else if state.list(kind).is_empty() {
         ui::empty_state(
             Icon::List,
@@ -1200,7 +1199,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         };
         column![
             container(header(&app.anilist)).padding(iced::Padding {
-                top: theme::S2,
+                top: 0.0,
                 right: ui::PAGE_PADDING,
                 bottom: 0.0,
                 left: ui::PAGE_PADDING,

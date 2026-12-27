@@ -62,19 +62,70 @@ pub fn inset(_: &Theme) -> container::Style {
     }
 }
 
-/// Surface of the bar at the top. It floats over pictures, so it lets a little through.
-pub fn bar(_: &Theme) -> container::Style {
+/// The plain page.
+pub fn page(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(alpha(BG, 0.78).into()),
+        background: Some(BG.into()),
+        ..container::Style::default()
+    }
+}
+
+/// Track behind the steps of the setup.
+pub fn pill_track(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.5).into()),
         border: outlined(alpha(TEXT, 0.12), PILL),
         ..container::Style::default()
     }
 }
 
-/// Choice in the bar at the top.
+/// Track behind a row of tabs.
+pub fn tab_track(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(HOVER.into()),
+        border: rounded(RADIUS + 3.0),
+        ..container::Style::default()
+    }
+}
+
+/// Tab on a track. The mark behind the active one is drawn by the row.
+pub fn tab_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let color = match (active, status) {
+            (true, _) | (_, button::Status::Hovered | button::Status::Pressed) => TEXT,
+            _ => TEXT_2,
+        };
+        flat(Color::TRANSPARENT, color, rounded(RADIUS))
+    }
+}
+
+/// Count of unwatched episodes on a poster.
+pub fn count(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(alpha(BG, 0.78).into()),
+        text_color: Some(TEXT),
+        border: rounded(PILL),
+        ..container::Style::default()
+    }
+}
+
+/// Second action on a large picture.
+pub fn over_picture(_: &Theme, status: button::Status) -> button::Style {
+    let (fill, line) = match status {
+        button::Status::Hovered | button::Status::Pressed => (0.16, 0.3),
+        _ => (0.07, 0.16),
+    };
+    flat(
+        mix(alpha(BG, 0.55), alpha(TEXT, 0.55), fill),
+        TEXT,
+        outlined(alpha(TEXT, line), RADIUS),
+    )
+}
+
+/// Choice in the bar at the top. The mark behind the active one is drawn by the bar.
 pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match (active, status) {
-        (true, _) => flat(alpha(TEXT, 0.13), TEXT, rounded(PILL)),
+        (true, _) => flat(Color::TRANSPARENT, TEXT, rounded(PILL)),
         (false, button::Status::Hovered | button::Status::Pressed) => {
             flat(alpha(TEXT, 0.06), TEXT, rounded(PILL))
         }
@@ -82,21 +133,29 @@ pub fn pill_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Sty
     }
 }
 
-/// Round picture that is a button, with a ring around it while it is active.
-pub fn ringed(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let ring = match (active, status) {
-            (true, _) => alpha(TEXT, 0.7),
-            (false, button::Status::Hovered | button::Status::Pressed) => alpha(TEXT, 0.4),
-            _ => alpha(TEXT, 0.14),
-        };
-        flat(alpha(BG, 0.6), TEXT, outlined(ring, PILL))
-    }
+/// Fades the top of a picture into the page, so the bar stays readable on it.
+pub fn hero_top(_: &Theme) -> container::Style {
+    vertical(&[
+        (0.0, alpha(BG, 0.72)),
+        (0.45, alpha(BG, 0.25)),
+        (1.0, alpha(BG, 0.0)),
+    ])
 }
 
 /// A picture that is a button.
 pub fn bare(_: &Theme, _: button::Status) -> button::Style {
     flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
+}
+
+/// The account in the bar. It marks itself, because it is not one of the areas.
+pub fn account(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        if active {
+            flat(alpha(TEXT, 0.13), TEXT, rounded(PILL))
+        } else {
+            pill_item(false)(theme, status)
+        }
+    }
 }
 
 /// Small mark on a picture, e.g. a runtime.
@@ -115,6 +174,15 @@ pub fn fact(_: &Theme) -> container::Style {
         background: Some(alpha(BG, 0.4).into()),
         text_color: Some(TEXT),
         border: outlined(alpha(TEXT, 0.16), PILL),
+        ..container::Style::default()
+    }
+}
+
+/// A fact on a large picture that is fading in.
+pub fn faded_fact(opacity: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(alpha(BG, 0.4 * opacity).into()),
+        border: outlined(alpha(TEXT, 0.2 * opacity), PILL),
         ..container::Style::default()
     }
 }
@@ -248,6 +316,15 @@ pub fn tinted(from: Color, to: Color, radius: f32) -> impl Fn(&Theme) -> contain
             ..container::Style::default()
         }
     }
+}
+
+/// A little darker towards the bottom, over the lights of the setup.
+pub fn dusk(_: &Theme) -> container::Style {
+    vertical(&[
+        (0.0, alpha(BG, 0.1)),
+        (0.5, alpha(BG, 0.25)),
+        (1.0, alpha(BG, 0.55)),
+    ])
 }
 
 /// Fades whatever lies above into the page background.
@@ -408,15 +485,6 @@ pub fn info(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// The small "Update" pill under the version: tinted, not filled, as in Kura.
-pub fn update_badge(_: &Theme, status: button::Status) -> button::Style {
-    let fill = match status {
-        button::Status::Hovered | button::Status::Pressed => 0.24,
-        _ => 0.14,
-    };
-    flat(alpha(INFO, fill), INFO, outlined(alpha(INFO, 0.45), PILL))
-}
-
 /// Clickable card: no surface, lifted slightly on hover.
 pub fn card_button(_: &Theme, status: button::Status) -> button::Style {
     match status {
@@ -566,6 +634,17 @@ pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
             flat(Color::TRANSPARENT, TEXT, rounded(RADIUS))
         }
         _ => flat(Color::TRANSPARENT, TEXT_2, rounded(RADIUS)),
+    }
+}
+
+/// A button that looks like a pick list, for the options next to one.
+pub fn option(lit: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let border = match (lit, status) {
+            (true, _) | (_, button::Status::Hovered | button::Status::Pressed) => TEXT_3,
+            _ => LINE,
+        };
+        flat(SURFACE, TEXT, outlined(border, RADIUS))
     }
 }
 

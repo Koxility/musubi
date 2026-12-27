@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, column, container, pick_list, row, text};
+use iced::widget::{column, container, pick_list, row, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::DownloadStorage;
 use musubi_core::domain::{Download, DownloadState, format_size};
@@ -64,7 +64,6 @@ pub struct State {
 pub enum Msg {
     WantImage(ImageKey),
     /// The page moved.
-    Scrolled(ui::Scrolled),
     Loaded(Result<Vec<Download>, String>),
     Storage(Result<DownloadStorage, String>),
     Tab(Tab),
@@ -138,7 +137,6 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Loaded(Ok(downloads)) => app.downloads.downloads = downloads,
         Msg::Storage(Ok(storage)) => app.downloads.storage = Some(storage),
         Msg::Loaded(Err(error)) | Msg::Storage(Err(error)) => app.toast(error, false),
-        Msg::Scrolled(to) => app.scrolled(to),
         Msg::Tab(tab) => {
             app.downloads.tab = tab;
             app.view_changed();
@@ -650,19 +648,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Storage => storage_view(app),
     };
     let body = column![
-        ui::page_bar(tabs, actions),
-        content,
-        Space::new().height(theme::S4),
+        library::tabs(app),
+        Element::from(ui::page_bar(tabs, actions)).map(Message::Downloads),
+        content.map(Message::Downloads),
     ]
     .spacing(theme::S5)
     .padding(iced::Padding {
-        top: theme::S2,
+        top: 0.0,
         right: ui::PAGE_PADDING,
         bottom: theme::S6,
         left: ui::PAGE_PADDING,
     });
-    let page: Element<'_, Msg> = ui::remembered_scroll(ui::PAGE_SCROLL, body, Msg::Scrolled);
-    page.map(Message::Downloads)
+    body.into()
 }
 
 /// Opens the Downloads page from somewhere else, e.g. a title page.

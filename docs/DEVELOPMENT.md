@@ -52,13 +52,15 @@ cargo run -p musubi-core --example demo_backend -- path/to/video.mkv
 
 Debug builds send AniList requests to `MUSUBI_DEV_ANILIST_ENDPOINT` when it is set; point it at the printed AniList URL. Release builds ignore the variable.
 
-With `--update` the demo also stands in for GitHub and announces a release far ahead of any real one. It prints an `UPDATE` URL; point `MUSUBI_DEV_UPDATE_ENDPOINT` at it (debug builds only) to see the update pill in the bar at the top and the active button in Settings. Without the variable the app asks GitHub and shows itself as up to date.
+With `--update` the demo also stands in for GitHub and announces a release far ahead of any real one. It prints an `UPDATE` URL; point `MUSUBI_DEV_UPDATE_ENDPOINT` at it (debug builds only) to see the entry in the account menu and the active button in Settings. Without the variable the app asks GitHub and shows itself as up to date.
 
 The demo serves generated artwork, anime and manga lists and profile statistics, so every page has content. With `--login` it also logs the profile under the usual XDG paths in to all of them. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` at a scratch directory for both the demo and the app to try the GUI without touching your real profile:
 
 ```bash
 cargo run -p musubi-core --example demo_backend -- --login
 ```
+
+The first show has a trailer file, which plays the video given on the command line; some of the others have a trailer link.
 
 With `--large` the library holds 600 titles instead of 6, to check scrolling and speed.
 

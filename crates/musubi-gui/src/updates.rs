@@ -5,7 +5,7 @@ use iced::widget::{button, column, row, text, text_input};
 use iced::{Center, Element, Task};
 use musubi_core::{InstallKind, Update, UpdateOutcome, Version};
 
-use crate::app::{App, Message, Page};
+use crate::app::{App, Message};
 use crate::{theme, ui};
 
 #[derive(Default)]
@@ -44,6 +44,14 @@ pub enum Msg {
 }
 
 impl State {
+    /// The version that waits to be installed.
+    pub fn waiting(&self) -> Option<Version> {
+        match &self.status {
+            Status::Available(update) | Status::Installing(update) => Some(update.version),
+            _ => None,
+        }
+    }
+
     /// Closes the dialog; `false` if none was open.
     pub fn close_modal(&mut self) -> bool {
         self.manual.take().is_some()
@@ -118,26 +126,6 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::CloseDialog => app.updates.manual = None,
     }
     Task::none()
-}
-
-/// The pill for the bar at the top, only while an update waits to be installed.
-pub fn badge(state: &State) -> Option<Element<'_, Message>> {
-    let (Status::Available(update) | Status::Installing(update)) = &state.status else {
-        return None;
-    };
-    let pill = button(
-        text("Update")
-            .size(theme::T_CAPTION)
-            .font(theme::SEMIBOLD)
-            .line_height(1.45),
-    )
-    .padding([1.0, 7.0])
-    .style(theme::update_badge)
-    .on_press(Message::Navigate(Page::Settings));
-    Some(ui::with_tip(
-        pill,
-        format!("Musubi {} is available", update.version),
-    ))
 }
 
 /// The button for Settings: greyed out unless there is an update to install.

@@ -55,6 +55,8 @@ pub const S3: f32 = 12.0;
 pub const S4: f32 = 16.0;
 pub const S5: f32 = 24.0;
 pub const S6: f32 = 32.0;
+/// Space left and right of a page.
+pub const S7: f32 = 48.0;
 
 // Radii.
 /// Posters and other pictures.
@@ -75,6 +77,8 @@ pub const T_CARD: f32 = 16.0;
 pub const T_TITLE: f32 = 18.0;
 pub const T_SECTION: f32 = 20.0;
 pub const T_PAGE: f32 = 32.0;
+/// Name of a shelf on Home.
+pub const T_SHELF: f32 = 26.0;
 /// Title on the Home hero.
 pub const T_HERO: f32 = 48.0;
 
@@ -84,6 +88,9 @@ pub const FADE: Duration = Duration::from_millis(140);
 
 /// How far a fade that started `elapsed` ago has come, from 0 to 1, eased out.
 pub fn fade_in(elapsed: Duration) -> f32 {
+    if crate::motion::reduced() {
+        return 1.0;
+    }
     let t = (elapsed.as_secs_f32() / FADE.as_secs_f32()).min(1.0);
     1.0 - (1.0 - t).powi(3)
 }

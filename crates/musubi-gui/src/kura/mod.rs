@@ -518,12 +518,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
 fn page<'a>(header: Element<'a, Msg>, content: Element<'a, Msg>) -> Element<'a, Msg> {
     column![
         container(header).padding(iced::Padding {
-            top: theme::S2,
+            top: 0.0,
             right: ui::PAGE_PADDING,
             bottom: theme::S4,
             left: ui::PAGE_PADDING,
         }),
-        container(content).height(Fill),
+        content,
     ]
     .into()
 }

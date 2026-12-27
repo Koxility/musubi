@@ -278,6 +278,30 @@ fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
     }
 }
 
+/// Opens the first item of `request` for a small player outside of a session.
+pub async fn prepare_clip(request: OpenRequest) -> Result<Prepared, String> {
+    let headers: Vec<String> = request
+        .http_headers
+        .iter()
+        .map(|h| h.expose_secret().to_owned())
+        .collect();
+    tokio::task::spawn_blocking(move || prepare(&request.first, &headers))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Starts a prepared clip.
+pub fn open_clip(prepared: Prepared, muted: bool) -> Result<Video, String> {
+    // Before it plays, so not even its first moment is heard.
+    prepared.pipeline.set_property("mute", muted);
+    Video::from_gst_pipeline(prepared.pipeline, prepared.sink, None).map_err(|e| e.to_string())
+}
+
+/// Ends a prepared clip that nobody wants any more.
+pub fn discard(prepared: &Prepared) {
+    let _ = prepared.pipeline.set_state(gst::State::Null);
+}
+
 /// Where playback is. While a jump is loading GStreamer cannot say, and the video widget
 /// turns that into 0; a second jump would then start from the beginning.
 #[derive(Default)]
@@ -697,6 +721,7 @@ fn apply(app: &mut App, command: PlayerCommand) -> Task<Message> {
 fn on_command(app: &mut App, command: Command) -> Task<Message> {
     match command {
         Command::Open(request, events) => {
+            app.home.hero.stop();
             let request = *request;
             let headers = request
                 .http_headers
@@ -751,7 +776,7 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
 fn on_prepared(app: &mut App, generation: u64, result: Result<Prepared, String>) -> Task<Message> {
     if generation != app.video.generation {
         if let Ok(stale) = result {
-            let _ = stale.pipeline.set_state(gst::State::Null);
+            discard(&stale);
         }
         return Task::none();
     }

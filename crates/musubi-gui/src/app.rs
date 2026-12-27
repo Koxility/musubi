@@ -16,8 +16,8 @@ use tokio::sync::broadcast;
 use crate::images::{ImageCache, ImageKey};
 use crate::ui;
 use crate::{
-    anilist, downloads, finished, home, kura, library, mapping, profile, settings, setup, sync,
-    theme, topbar, updates, video, whats_new, window,
+    anilist, downloads, finished, hero, home, kura, library, mapping, motion, profile, settings,
+    setup, sync, theme, topbar, updates, video, whats_new, window,
 };
 
 const TOAST_SECONDS: u64 = 5;
@@ -96,6 +96,10 @@ pub enum Message {
     ToggleHelp,
     ToggleMenu,
     Resized(iced::Size),
+    /// The window came to the front, or something else did.
+    Focused(bool),
+    /// The page moved under the bar.
+    Scrolled(ui::Scrolled),
     /// A frame of a running animation.
     Frame(Instant),
     Core(CoreEvent),
@@ -123,6 +127,8 @@ pub enum Message {
 pub struct App {
     pub core: Core,
     pub page: Page,
+    /// The page before this one; marks in the navigation glide over from there.
+    pub previous: Page,
     pub auth: AuthStatus,
     pub config: Config,
     pub images: ImageCache,
@@ -160,6 +166,8 @@ pub struct App {
     pub menu: bool,
     /// Size of the window; the bar at the top adapts to it.
     pub size: iced::Size,
+    /// Whether the user works with this window. Endless motion rests otherwise.
+    pub focused: bool,
     /// When the visible view last changed; it fades in from then.
     view_changed_at: Instant,
 }
@@ -265,8 +273,10 @@ impl App {
         let setup = core
             .setup_needed()
             .then(|| setup::State::new(&config, &auth));
+        motion::set_reduced(config.ui.reduce_motion);
         let mut app = Self {
             page,
+            previous: page,
             whats_new: whats_new::State::default(),
             setup,
             window: None,
@@ -294,6 +304,7 @@ impl App {
             view_changed_at: Instant::now(),
             menu: false,
             size: window::SIZE,
+            focused: true,
             auth,
             config,
             core,
@@ -333,6 +344,11 @@ impl App {
             keyboard::listen().filter_map(on_key),
             window::subscription(),
             iced::window::resize_events().map(|(_, size)| Message::Resized(size)),
+            iced::window::events().filter_map(|(_, event)| match event {
+                iced::window::Event::Focused => Some(Message::Focused(true)),
+                iced::window::Event::Unfocused => Some(Message::Focused(false)),
+                _ => None,
+            }),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             video::subscription(&self.video, self.video_link.as_ref()),
             if self.page == Page::Home && !self.video.is_active() {
@@ -351,9 +367,14 @@ impl App {
     /// Whether anything on screen is in motion. Frames are only requested meanwhile, so an
     /// idle window costs nothing.
     fn animating(&self) -> bool {
-        self.images.fading()
-            || home::gliding(&self.home)
-            || self.frame.saturating_duration_since(self.view_changed_at) < theme::FADE
+        if home::gliding(&self.home) {
+            return true;
+        }
+        !motion::reduced()
+            && (self.images.fading()
+                || hero::entering(self)
+                || self.setup.as_ref().is_some_and(|s| s.moving(self.frame))
+                || self.frame.saturating_duration_since(self.view_changed_at) < theme::FADE)
     }
 
     /// Starts the fade-in of a view that just became visible.
@@ -365,6 +386,7 @@ impl App {
     fn load_everything(&mut self) -> Task<Message> {
         Task::batch([
             home::load(self),
+            hero::load(self),
             library::load(self),
             library::load_libraries(self),
             anilist::load(self, MediaKind::Anime),
@@ -385,6 +407,7 @@ impl App {
             self.toast(format!("Could not save that setting: {error}"), false);
         }
         self.config = self.core.config();
+        motion::set_reduced(self.config.ui.reduce_motion);
     }
 
     pub fn report(&mut self, result: Result<(), String>) {
@@ -461,7 +484,9 @@ impl App {
     /// Resets the view when the page changes, also on another click on the current page:
     /// closes the detail page and dialogs and forgets the scroll positions.
     fn reset_view(&mut self, page: Page) {
+        self.previous = self.page;
         self.page = page;
+        self.home.hero.stop();
         self.nav_generation += 1;
         self.view_changed();
         self.library.detail = None;
@@ -526,6 +551,7 @@ impl App {
 
     /// A detail page opens at the top; the list behind it keeps its place for the way back.
     pub fn detail_opened(&mut self) {
+        self.home.hero.stop();
         self.fresh_view();
         self.scroll.remove(ui::DETAIL_SCROLL);
     }
@@ -545,6 +571,21 @@ impl App {
     /// Notes where a scroll area stands.
     pub fn scrolled(&mut self, to: ui::Scrolled) {
         self.scroll.insert(to.id, to.offset);
+    }
+
+    /// How far a scroll area of the visible view has moved.
+    pub fn scroll_of(&self, id: &str) -> f32 {
+        self.scroll.get(id).map_or(0.0, |offset| offset.y)
+    }
+
+    /// Whether the visible view has been there long enough for all its parts to have come in.
+    pub fn settled(&self) -> bool {
+        self.view_changed_at.elapsed() > Duration::from_millis(1500)
+    }
+
+    /// Whether there is a player for videos.
+    pub fn plays_video(&self) -> bool {
+        self.video_link.is_some()
     }
 
     /// Scrolls the visible view back to where it was. Areas that are not on screen ignore it.
@@ -578,7 +619,7 @@ impl App {
                 {
                     self.toast = None;
                 }
-                return kura::tick(self);
+                return Task::batch([kura::tick(self), hero::tick(self)]);
             }
             Message::Escape if self.video.is_active() => {
                 return video::update(self, video::Msg::Stop);
@@ -590,6 +631,8 @@ impl App {
             }
             Message::ToggleMenu => self.menu = !self.menu,
             Message::Resized(size) => self.size = size,
+            Message::Focused(focused) => self.focused = focused,
+            Message::Scrolled(to) => self.scrolled(to),
             Message::Frame(at) => {
                 let dt = at.saturating_duration_since(self.frame);
                 self.frame = at;
@@ -637,13 +680,28 @@ impl App {
             .is_some_and(|d| d.origin == self.page && d.opened_at == self.nav_generation)
     }
 
+    /// The open detail page, if it belongs to the current page.
+    pub fn shown_detail(&self) -> Option<&library::Detail> {
+        self.library.detail.as_ref().filter(|_| self.shows_detail())
+    }
+
+    /// Whether the page itself is on screen, with nothing over it that takes the attention.
+    pub fn undisturbed(&self) -> bool {
+        !self.shows_detail()
+            && !self.video.is_active()
+            && self.setup.is_none()
+            && !self.help
+            && whats_new::dialog(self).is_none()
+            && finished::dialog(self).is_none()
+    }
+
     /// The current page. Iced keeps widget state such as the scroll position as long as the
     /// same widget type sits in the same place. So the nesting depth changes with every view
     /// change, and the new view is sure to start fresh and at the top. A veil in the page
     /// colour lies over it and clears while the view fades in; it is always there, because
     /// adding and removing it would itself reset the page's state.
     fn page_view(&self) -> Element<'_, Message> {
-        let content = self.page_content();
+        let content = self.framed_page();
         let content = if self.view_epoch.is_multiple_of(2) {
             content
         } else {
@@ -663,20 +721,45 @@ impl App {
     }
 
     /// Whether the visible page has a picture at its top edge.
-    fn runs_under_bar(&self) -> bool {
+    pub fn runs_under_bar(&self) -> bool {
         self.shows_detail()
             || match self.page {
-                Page::Home => home::has_stage(self),
+                Page::Home => home::banner_picture(self).is_some(),
                 Page::Profile => profile::has_banner(self),
                 _ => false,
             }
     }
 
+    /// The page with what all pages share: it scrolls as a whole and passes under the bar,
+    /// with room for the bar and the tabs of its area at the top.
+    fn framed_page(&self) -> Element<'_, Message> {
+        if self.shows_detail() {
+            return library::detail_view(self);
+        }
+        let content = self.page_content();
+        let tabs = topbar::tabs(self)
+            .map(|tabs| container(tabs).padding([0.0, ui::PAGE_PADDING]).width(Fill));
+        let bar = Space::new().height(topbar::HEIGHT);
+        let page: Element<'_, Message> = if self.runs_under_bar() {
+            stack![content, column![bar].push(tabs)].into()
+        } else {
+            column![bar]
+                .push(tabs.map(|tabs| {
+                    tabs.padding(iced::Padding {
+                        top: 0.0,
+                        right: ui::PAGE_PADDING,
+                        bottom: theme::S5,
+                        left: ui::PAGE_PADDING,
+                    })
+                }))
+                .push(content)
+                .into()
+        };
+        ui::remembered_scroll(ui::PAGE_SCROLL, page, Message::Scrolled)
+    }
+
     fn page_content(&self) -> Element<'_, Message> {
         match self.page {
-            Page::Home | Page::Library | Page::AniList | Page::Downloads if self.shows_detail() => {
-                library::detail_view(self)
-            }
             Page::Home => home::view(self),
             Page::Library => library::view(self),
             Page::AniList => anilist::view(self),
@@ -732,19 +815,8 @@ impl App {
                 .height(Fill)
                 .into();
         }
-        // Pages with a large picture run under the bar, the others start below it.
-        let top = if self.runs_under_bar() {
-            0.0
-        } else {
-            topbar::height(self)
-        };
-        let shell = stack![
-            container(self.page_view())
-                .width(Fill)
-                .height(Fill)
-                .padding(iced::padding::top(top)),
-            topbar::view(self),
-        ];
+        let shell = stack![self.page_view(), topbar::view(self)]
+            .push((self.page == Page::Settings).then(settings::save_button));
         let help = self.help.then(|| {
             ui::modal(
                 "Keyboard shortcuts",
@@ -775,7 +847,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn press(key: Key, modifiers: keyboard::Modifiers) -> Option<Message> {
@@ -804,8 +876,12 @@ mod tests {
     }
 
     fn show() -> LibraryItem {
+        show_with_id("s1")
+    }
+
+    pub fn show_with_id(id: &str) -> LibraryItem {
         LibraryItem {
-            id: "s1".into(),
+            id: id.into(),
             kind: ItemKind::Series,
             name: "Show".into(),
             overview: None,
@@ -980,7 +1056,7 @@ mod tests {
             id,
             offset: AbsoluteOffset { x: 0.0, y },
         };
-        let scrolled = |to| Message::Library(library::Msg::Scrolled(to));
+        let scrolled = Message::Scrolled;
         let _ = app.update(scrolled(at(ui::PAGE_SCROLL, 900.0)));
 
         let _ = library::open_detail(&mut app, show());
@@ -1045,6 +1121,39 @@ mod tests {
         let now = app.nav_generation;
         let _ = app.update(Message::Home(home::Msg::Opened(now, Ok(show()))));
         assert!(app.shows_detail());
+    }
+
+    #[tokio::test]
+    async fn the_downloads_tab_leads_back_to_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        let _ = app.update(Message::Navigate(Page::Library));
+        let _ = app.update(Message::Navigate(Page::Downloads));
+        assert_eq!(
+            app.previous,
+            Page::Library,
+            "the mark glides over from there"
+        );
+        assert!(
+            topbar::tabs(&app).is_none(),
+            "the library brings its own tabs"
+        );
+        let _ = app.update(Message::Navigate(Page::Sync));
+        assert!(topbar::tabs(&app).is_some());
+    }
+
+    #[tokio::test]
+    async fn the_banner_rests_while_nobody_looks_at_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path()).await;
+        app.setup = None;
+        app.page = Page::Home;
+        assert!(app.undisturbed());
+        app.help = true;
+        assert!(!app.undisturbed());
+        app.help = false;
+        let _ = library::open_detail(&mut app, show());
+        assert!(!app.undisturbed());
     }
 
     #[tokio::test]
