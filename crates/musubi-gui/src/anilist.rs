@@ -950,7 +950,7 @@ fn overview(app: &App) -> Element<'_, Message> {
         ),
     ]
     .extend(covers)
-    .spacing(theme::S4)
+    .spacing(theme::S5)
     .into()
 }
 
@@ -1261,7 +1261,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Overview => overview(app),
         _ => list_view(app).map(Message::AniList),
     };
-    ui::beside_panel(column![header(&app.anilist).map(Message::AniList), body].spacing(theme::S4))
+    ui::beside_panel(column![header(&app.anilist).map(Message::AniList), body].spacing(theme::S5))
 }
 
 fn status_pick<'a>(

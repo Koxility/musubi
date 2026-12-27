@@ -14,8 +14,6 @@ use crate::{
 
 /// Whoever answers the online lookup of skip times.
 const SKIP_TIMES_URL: &str = "https://theintrodb.org";
-/// Widest the settings get, so a switch stays near its text.
-const PAGE_WIDTH: f32 = 1060.0;
 /// Width of a pick list.
 const PICK_WIDTH: f32 = 384.0;
 /// Widest a login form gets.
@@ -875,12 +873,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into_iter()
         .enumerate()
         .map(|(index, part)| motion::rise(part, index * 2));
+    // The cards of an overview stand a little further apart than those of a form.
+    let gap = if s.tab == Tab::Overview {
+        theme::S5
+    } else {
+        theme::S4
+    };
     ui::beside_panel(
-        container(
-            column![ui::page_header(s.tab.name(), hint, actions)]
-                .extend(parts)
-                .spacing(theme::S4),
-        )
-        .max_width(PAGE_WIDTH),
+        column![ui::page_header(s.tab.name(), hint, actions)]
+            .extend(parts)
+            .spacing(gap),
     )
 }

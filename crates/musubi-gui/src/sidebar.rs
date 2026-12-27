@@ -14,9 +14,9 @@ const WIDTH: f32 = 224.0;
 const RAIL: f32 = 60.0;
 /// Below this window width only the icons show, so the page keeps its room.
 const NAMED: f32 = 1100.0;
-/// From this window width on, the panel fits next to the bar at the top instead of below it.
-const BESIDE_BAR: f32 = 1400.0;
-const GAP: f32 = theme::S3;
+/// Gap to the edge of the window, and where the panel starts: right below the bar.
+const GAP: f32 = theme::S2;
+const TOP: f32 = topbar::HEIGHT - theme::S2;
 
 struct Entry {
     icon: Icon,
@@ -187,7 +187,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
             lines.push(if named {
                 container(text(name).size(theme::T_LABEL).color(theme::TEXT_2))
                     .padding(Padding {
-                        top: theme::S3,
+                        top: theme::S4,
                         right: theme::S3,
                         bottom: theme::S1,
                         left: theme::S3,
@@ -219,16 +219,11 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         .height(Fill)
         .padding(theme::S2)
         .style(theme::side_panel);
-    let top = if app.size.width >= BESIDE_BAR {
-        GAP
-    } else {
-        topbar::HEIGHT
-    };
     Some(
         container(panel)
             .height(Fill)
             .padding(Padding {
-                top,
+                top: TOP,
                 right: 0.0,
                 bottom: GAP,
                 left: GAP,
