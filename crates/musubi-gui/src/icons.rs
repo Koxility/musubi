@@ -56,6 +56,8 @@ icons! {
     Stop "square" filled,
     Check "check",
     CheckCircle "circle-check",
+    Circle "circle",
+    Shuffle "shuffle",
     Star "star",
     Heart "heart",
     HeartFilled "heart" filled,

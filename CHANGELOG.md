@@ -4,6 +4,25 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-27
+
+### Added
+
+- *Search* suggests random titles you have not started and shows genres as picture tiles.
+- Musubi restarts by itself after an update, starting with the next one.
+
+### Changed
+
+- A genre opens within *Search* and can be combined with text.
+- *Downloaded* is now a tab next to your libraries.
+- Pages open at their first tab, and *Search* empty, when you come from another page.
+- Marking an episode as watched shows at once, with a small animation.
+
+### Fixed
+
+- Unwatched episodes show an empty circle instead of a check.
+- The bar looks the same over bright and dark banners.
+
 ## [0.10.1] - 2026-12-27
 
 ### Added

@@ -14,7 +14,7 @@
 //!
 //! With `--large` the library lists its shows a hundred times over, for scrolling and speed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -55,6 +55,14 @@ fn is_favorite(id: &str) -> bool {
     FAVORITES
         .lock()
         .is_ok_and(|favorites| favorites.contains(id))
+}
+
+/// Episodes and movies the user marked, over what the demo starts with.
+static PLAYED: LazyLock<Mutex<BTreeMap<String, bool>>> = LazyLock::new(Mutex::default);
+
+fn is_played(id: &str, at_first: bool) -> bool {
+    let marked = PLAYED.lock().ok().and_then(|all| all.get(id).copied());
+    marked.unwrap_or(at_first)
 }
 
 /// Unkomprimiertes PNG, damit die Attrappe ohne Bildbibliothek auskommt.
@@ -181,9 +189,21 @@ fn image_response(request: &Request) -> ResponseTemplate {
     } else {
         (640, 360)
     };
+    // The bar has to stay readable over the brightest and the darkest picture.
+    let plain = |light: f32| {
+        png(width, height, |x, _| {
+            let stripe = if x / 40 % 2 == 0 { light } else { light * 0.8 };
+            [stripe * 255.0, stripe * 245.0, stripe * 190.0].map(|c| c as u8)
+        })
+    };
+    let picture = match (path.contains("Backdrop"), seed) {
+        (true, "s-bocchi") => plain(1.0),
+        (true, "s-mob") => plain(0.12),
+        _ => artwork(&format!("{seed}{}", path.len()), width, height),
+    };
     ResponseTemplate::new(200)
         .insert_header("Content-Type", "image/png")
-        .set_body_bytes(artwork(&format!("{seed}{}", path.len()), width, height))
+        .set_body_bytes(picture)
 }
 
 fn ok(body: Value) -> ResponseTemplate {
@@ -223,7 +243,7 @@ fn films() -> Vec<Value> {
             "Overview": format!("Demo overview of {name}."), "Genres": ["Fantasy", "Drama"],
             "CommunityRating": 8.6, "RunTimeTicks": 72_000_000_000u64,
             "ImageTags": {"Primary": "demo"}, "BackdropImageTags": ["demo"],
-            "UserData": {"Played": id == "s-name", "IsFavorite": is_favorite(id)},
+            "UserData": {"Played": is_played(id, id == "s-name"), "IsFavorite": is_favorite(id)},
         })
     })
     .to_vec()
@@ -543,7 +563,7 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
                 "ParentIndexNumber": if n > 8 { 2 } else { 1 }, "IndexNumber": n,
                 "RunTimeTicks": 14_400_000_000u64, "ImageTags": {"Primary": "demo"},
                 "Overview": format!("Demo overview of episode {n}: the party travels on and meets someone from the past."),
-                "UserData": {"Played": n <= 2, "PlaybackPositionTicks": if n == 3 { 6_000_000_000u64 } else { 0 }}
+                "UserData": {"Played": is_played(&format!("{series}-e{n}"), n <= 2), "PlaybackPositionTicks": if n == 3 { 6_000_000_000u64 } else { 0 }}
             })).collect();
             ok(json!({"Items": items}))
         })
@@ -619,8 +639,19 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
         })
         .mount(&server)
         .await;
+    Mock::given(path_regex("^/UserPlayedItems/[^/]+$"))
+        .respond_with(|request: &Request| {
+            let id = request.url.path().rsplit('/').next().unwrap_or_default();
+            let played = request.method.as_str() == "POST";
+            if let Ok(mut all) = PLAYED.lock() {
+                all.insert(id.to_owned(), played);
+            }
+            ok(json!({"Played": played}))
+        })
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
-        .and(path_regex("^/(Sessions/|UserPlayedItems/)"))
+        .and(path_regex("^/Sessions/"))
         .respond_with(ResponseTemplate::new(204))
         .mount(&server)
         .await;

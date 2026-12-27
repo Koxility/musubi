@@ -73,6 +73,23 @@ pub fn side_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Sty
     }
 }
 
+/// Tile with a picture; the edge lights up under the pointer.
+pub fn tile(_: &Theme, status: button::Status) -> button::Style {
+    let border = match status {
+        button::Status::Hovered | button::Status::Pressed => outlined(TEXT_3, R_COVER),
+        _ => outlined(LINE, R_COVER),
+    };
+    flat(Color::TRANSPARENT, TEXT, border)
+}
+
+/// Darkens the picture of a tile towards the bottom, where its name is.
+pub fn tile_shade(_: &Theme) -> container::Style {
+    container::Style {
+        border: rounded(R_COVER),
+        ..vertical(&[(0.0, alpha(BG, 0.25)), (1.0, alpha(BG, 0.85))])
+    }
+}
+
 /// One of a few large choices side by side.
 pub fn choice(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match (active, status) {
@@ -165,7 +182,12 @@ pub fn bar_item(_: &Theme, status: button::Status) -> button::Style {
 
 /// Fades the top of a picture into the page, so the bar stays readable on it.
 pub fn hero_top(_: &Theme) -> container::Style {
-    vertical(&[(0.0, alpha(BG, 0.7)), (1.0, alpha(BG, 0.0))])
+    vertical(&[
+        (0.0, alpha(BG, 0.5)),
+        (0.35, alpha(BG, 0.26)),
+        (0.7, alpha(BG, 0.07)),
+        (1.0, alpha(BG, 0.0)),
+    ])
 }
 
 /// A picture that is a button.

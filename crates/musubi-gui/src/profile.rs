@@ -81,7 +81,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Kind(kind) => app.profile.kind = kind,
         Msg::OpenStatus(status) => {
             anilist::show_status(app, app.profile.kind, status);
-            return Task::done(Message::Navigate(Page::AniList));
+            return app.show_part(Page::AniList);
         }
         Msg::OpenSite => {
             let url = app

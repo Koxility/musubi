@@ -68,6 +68,8 @@ pub(crate) struct Inner {
     /// The tray icon, while there is one, and whether a panel shows it.
     pub tray: tokio::sync::Mutex<Option<ksni::Handle<crate::desktop::Tray>>>,
     pub tray_shown: std::sync::atomic::AtomicBool,
+    /// The new version that takes over once this one has ended.
+    pub replacement: std::sync::Mutex<Option<std::process::Command>>,
     pub http: reqwest::Client,
 }
 
@@ -272,6 +274,7 @@ impl Core {
             skip_times: Mutex::new(HashMap::new()),
             tray: tokio::sync::Mutex::new(None),
             tray_shown: std::sync::atomic::AtomicBool::new(false),
+            replacement: std::sync::Mutex::default(),
             http,
         });
 

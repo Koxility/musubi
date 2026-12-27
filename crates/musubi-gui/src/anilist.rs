@@ -246,6 +246,17 @@ pub struct State {
 }
 
 impl State {
+    /// Back to the overview with nothing filtered, for a visit from another page.
+    pub fn start_over(&mut self) {
+        self.tab = Tab::default();
+        self.status = None;
+        self.search.clear();
+    }
+
+    pub fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
     pub fn close_modal(&mut self) -> bool {
         self.modal.take().is_some()
     }

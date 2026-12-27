@@ -185,13 +185,13 @@ fn core_options(player: Option<Arc<dyn PlayerBackend>>) -> CoreOptions {
 
 fn run_gui(
     runtime: &tokio::runtime::Runtime,
-    core: Core,
+    core: &Core,
     video: Option<musubi_gui::VideoLink>,
     instance: &Instance,
     hidden: bool,
 ) -> Result<()> {
     let _enter = runtime.enter();
-    instance.serve(&core);
+    instance.serve(core);
     core.watch_airings();
     core.watch_arrivals();
     core.join_desktop();
@@ -234,7 +234,7 @@ fn main() -> Result<()> {
     match cli.command {
         None | Some(Command::Gui { .. }) => {
             if let (Some(instance), Some(hidden)) = (&instance, hidden) {
-                run_gui(&runtime, core, video, instance, hidden)?;
+                run_gui(&runtime, &core, video, instance, hidden)?;
             }
         }
         Some(Command::Login {
@@ -255,6 +255,16 @@ fn main() -> Result<()> {
         })?,
         Some(Command::Sync { dry_run }) => runtime.block_on(run_sync(&core, dry_run))?,
     }
+    let replacement = core.replacement();
+    if let Some(instance) = instance {
+        runtime.block_on(instance.release());
+    }
+    drop(core);
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    if let Some(mut next) = replacement {
+        use std::os::unix::process::CommandExt;
+        // Only comes back when it failed.
+        return Err(next.exec()).context("could not start the new version");
+    }
     Ok(())
 }

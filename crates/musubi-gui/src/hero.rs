@@ -638,6 +638,9 @@ pub fn view(app: &App) -> Option<Element<'_, home::Msg>> {
     Some(layers.into())
 }
 
+/// Height of the shade behind the bar.
+const TOP_SHADE: f32 = 220.0;
+
 /// The picture or trailer behind the banner and the top of the first shelf.
 pub fn backdrop(app: &App) -> Option<Element<'_, home::Msg>> {
     let hero = &app.home.hero;
@@ -678,7 +681,7 @@ pub fn backdrop(app: &App) -> Option<Element<'_, home::Msg>> {
                 .height(height)
                 .style(theme::hero_side),
             layer(height, theme::hero_floor),
-            layer(88.0, theme::hero_top),
+            layer(TOP_SHADE, theme::hero_top),
         ]
         .height(height)
         .into(),

@@ -82,6 +82,15 @@ impl State {
         };
     }
 
+    /// Back to the first tabs with nothing searched, for a visit from another page.
+    pub fn start_over(&mut self) {
+        self.clear_search();
+        self.tab = Tab::default();
+        self.day = self.calendar.as_ref().map_or(0, |(days, _)| {
+            days.iter().position(|d| d.today).unwrap_or(0)
+        });
+    }
+
     pub fn close_modal(&mut self) -> bool {
         self.title.take().is_some()
     }

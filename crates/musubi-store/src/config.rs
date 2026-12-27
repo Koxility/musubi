@@ -264,8 +264,6 @@ pub struct UiConfig {
     pub banner: BannerSource,
     /// Trailer files on the server play silently in the banner.
     pub banner_trailers: bool,
-    /// The library that was open last.
-    pub library_id: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -283,7 +281,6 @@ impl Default for UiConfig {
             reduce_motion: false,
             banner: BannerSource::Auto,
             banner_trailers: true,
-            library_id: None,
         }
     }
 }
