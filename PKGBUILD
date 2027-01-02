@@ -7,7 +7,7 @@
 # There is no source array: every step works in $startdir, the repository itself.
 
 pkgname=musubi
-pkgver=0.11.2
+pkgver=0.11.3
 pkgrel=1
 pkgdesc='Stream anime from Jellyfin and keep your AniList in sync'
 arch=('x86_64')
