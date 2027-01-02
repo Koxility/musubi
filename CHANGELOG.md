@@ -4,6 +4,13 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.11.1] - 2027-01-02
+
+### Fixed
+
+- **Subtitles show every line.** With plain text subtitles (SubRip, WebVTT), a long line such as the translation of a sign hid the dialogue spoken while it was up. All lines now show at once.
+- **Position commands are followed.** A line marked `{\an8}` shows at the top instead of printing the command.
+
 ## [0.11.0] - 2027-01-02
 
 ### Added
@@ -352,6 +359,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.11.1]: https://github.com/Koxility/musubi/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Koxility/musubi/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Koxility/musubi/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Koxility/musubi/releases/tag/v0.10.0
