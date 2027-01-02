@@ -4,6 +4,21 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-02
+
+### Added
+
+- **Subtitle settings.** Settings > Playback sets the size of plain text subtitles and whether they sit on a dark box.
+
+### Fixed
+
+- **Italics show** in plain text subtitles.
+- **No missing line after a jump.** A line that began before the point you resume or skip to now shows, for streams whose subtitles the server can hand out as a file.
+
+### Changed
+
+- **A new look for subtitles.** Plain text subtitles may use the whole width of the picture, keep the line breaks of the file, and carry a small shadow instead of a dark box.
+
 ## [0.11.1] - 2027-01-02
 
 ### Fixed
@@ -359,6 +374,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.11.2]: https://github.com/Koxility/musubi/releases/tag/v0.11.2
 [0.11.1]: https://github.com/Koxility/musubi/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Koxility/musubi/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Koxility/musubi/releases/tag/v0.10.1
