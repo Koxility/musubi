@@ -17,8 +17,8 @@ use gstreamer_app as gst_app;
 use iced::mouse::Interaction;
 use iced::widget::image::Handle;
 use iced::widget::{
-    Space, button, center, column, container, image, mouse_area, responsive, row, slider, stack,
-    text,
+    Space, button, center, column, container, image, mouse_area, opaque, responsive, row,
+    scrollable, slider, stack, text,
 };
 use iced::{
     Center, Color, ContentFit, Element, Fill, Rectangle, Right, Subscription, Task, window,
@@ -28,7 +28,7 @@ use musubi_core::domain::{Previews, Segment, SegmentKind, SkipTarget, segment_at
 use musubi_core::{PlayerBackend, PlayerCommand, PlayerConfig, SkipMode};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerEvent, PlayerSession, Result as PlayerResult,
-    SessionHandle,
+    SessionHandle, SubtitleTrack,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{Mutex, mpsc};
@@ -63,6 +63,10 @@ const TIME_GAP: f32 = 14.0;
 /// Width of the preview picture above the seek bar, and its distance from the bottom.
 const PREVIEW_WIDTH: f32 = 240.0;
 const PREVIEW_BOTTOM: f32 = 92.0;
+/// Distance of the track menu from the bottom edge, just above the row of buttons.
+const MENU_BOTTOM: f32 = 66.0;
+const MENU_WIDTH: f32 = 260.0;
+const MENU_MAX_HEIGHT: f32 = 320.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -188,6 +192,86 @@ fn next_subtitle(current: i32, count: i32, enabled: bool) -> (i32, bool) {
     } else {
         (current + 1, true)
     }
+}
+
+/// Which list of tracks is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    Subtitles,
+    Audio,
+}
+
+/// What the menu calls the track at `index`: its language and, if it says more, its title.
+fn track_label(index: i32, language: Option<&str>, title: Option<&str>) -> String {
+    let language = language.and_then(language_name);
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    match (language, title) {
+        (Some(language), Some(title)) if !title.eq_ignore_ascii_case(&language) => {
+            format!("{language} · {title}")
+        }
+        (Some(language), _) => language,
+        (None, Some(title)) => title.to_owned(),
+        (None, None) => format!("Track {}", index + 1),
+    }
+}
+
+/// English name of an ISO 639 code. Unknown codes are shown as they are.
+fn language_name(code: &str) -> Option<String> {
+    let name = match code.to_ascii_lowercase().as_str() {
+        "" | "und" => return None,
+        "de" | "deu" | "ger" => "German",
+        "en" | "eng" => "English",
+        "ja" | "jpn" => "Japanese",
+        "fr" | "fra" | "fre" => "French",
+        "es" | "spa" => "Spanish",
+        "it" | "ita" => "Italian",
+        "pt" | "por" => "Portuguese",
+        "ru" | "rus" => "Russian",
+        "ko" | "kor" => "Korean",
+        "zh" | "zho" | "chi" => "Chinese",
+        other => return Some(other.to_uppercase()),
+    };
+    Some(name.to_owned())
+}
+
+/// The name of every audio or text track of the running stream. An external subtitle file
+/// carries no tags of its own, so what Jellyfin says about it stands in.
+fn track_names(session: &Session, video: &Video, kind: TrackKind) -> Vec<String> {
+    let external = session
+        .playlist
+        .items
+        .get(session.playlist.index)
+        .and_then(|item| item.subtitles.first());
+    track_names_of(&video.pipeline(), external, kind)
+}
+
+fn track_names_of(
+    pipeline: &gst::Pipeline,
+    external: Option<&SubtitleTrack>,
+    kind: TrackKind,
+) -> Vec<String> {
+    let (count, signal) = match kind {
+        TrackKind::Subtitles => ("n-text", "get-text-tags"),
+        TrackKind::Audio => ("n-audio", "get-audio-tags"),
+    };
+    let external = external.filter(|_| kind == TrackKind::Subtitles);
+    (0..pipeline.property::<i32>(count))
+        .map(|index| {
+            let tags = pipeline.emit_by_name::<Option<gst::TagList>>(signal, &[&index]);
+            let tags = tags.as_deref();
+            let language = tags.and_then(|t| {
+                t.get::<gst::tags::LanguageCode>()
+                    .map(|v| v.get().to_owned())
+            });
+            let title = tags.and_then(|t| t.get::<gst::tags::Title>().map(|v| v.get().to_owned()));
+            match external {
+                Some(file) if language.is_none() && title.is_none() => {
+                    track_label(index, file.language.as_deref(), file.title.as_deref())
+                }
+                _ => track_label(index, language.as_deref(), title.as_deref()),
+            }
+        })
+        .collect()
 }
 
 /// Zerlegt `Name: Wert`. Der Wert darf selbst Doppelpunkte enthalten.
@@ -400,6 +484,7 @@ pub struct State {
     volume: f64,
     /// Lautstärke vor dem Stummschalten.
     unmuted_volume: f64,
+    menu: Option<TrackKind>,
 }
 
 impl Default for State {
@@ -413,6 +498,7 @@ impl Default for State {
             hovered: None,
             volume: 1.0,
             unmuted_volume: 1.0,
+            menu: None,
         }
     }
 }
@@ -432,7 +518,10 @@ impl State {
             .as_ref()
             .and_then(|s| s.video.as_ref())
             .is_none_or(Video::paused);
-        paused || Instant::now() < self.controls_until || self.seek_preview.is_some()
+        paused
+            || Instant::now() < self.controls_until
+            || self.seek_preview.is_some()
+            || self.menu.is_some()
     }
 }
 
@@ -467,6 +556,13 @@ pub enum Msg {
     SeekCommit,
     Volume(f64),
     ToggleMute,
+    ToggleMenu(TrackKind),
+    CloseMenu,
+    /// Closes the track menu, or the player if none is open.
+    Escape,
+    /// `None` turns subtitles off.
+    PickSubtitle(Option<i32>),
+    PickAudio(i32),
 }
 
 fn command_stream(link: &VideoLink) -> impl iced::futures::Stream<Item = Message> + use<> {
@@ -514,6 +610,7 @@ fn load(app: &mut App, index: usize) -> Task<Message> {
     session.previews = None;
     session.sheets.clear();
     app.video.hovered = None;
+    app.video.menu = None;
     let headers = session.headers.clone();
     app.video.generation += 1;
     let generation = app.video.generation;
@@ -550,6 +647,7 @@ fn close(app: &mut App) -> Task<Message> {
     app.video.hovered = None;
     // The player took the place of the page, whose scroll areas start over now.
     let restore = app.restore_scroll();
+    app.video.menu = None;
     if app.video.fullscreen {
         app.video.fullscreen = false;
         return Task::batch([restore, set_fullscreen(false)]);
@@ -643,6 +741,15 @@ fn cycle_subtitle(session: &mut Session) {
     let count: i32 = pipeline.property("n-text");
     let current: i32 = pipeline.property("current-text");
     let (next, enabled) = next_subtitle(current, count, session.subtitles_on);
+    set_subtitle(session, enabled.then_some(next));
+}
+
+/// Shows the subtitle track, or none.
+fn set_subtitle(session: &mut Session, track: Option<i32>) {
+    let Some(video) = &session.video else {
+        return;
+    };
+    let pipeline = video.pipeline();
     let flags = pipeline.property_value("flags");
     let Some(class) = gst::glib::FlagsClass::with_type(flags.type_()) else {
         return;
@@ -650,7 +757,7 @@ fn cycle_subtitle(session: &mut Session) {
     let Some(builder) = class.builder_with_value(flags) else {
         return;
     };
-    let builder = if enabled {
+    let builder = if track.is_some() {
         builder.set_by_nick("text")
     } else {
         builder.unset_by_nick("text")
@@ -658,10 +765,10 @@ fn cycle_subtitle(session: &mut Session) {
     if let Some(value) = builder.build() {
         pipeline.set_property_from_value("flags", &value);
     }
-    if enabled {
-        pipeline.set_property("current-text", next);
+    if let Some(track) = track {
+        pipeline.set_property("current-text", track);
     }
-    session.subtitles_on = enabled;
+    session.subtitles_on = track.is_some();
 }
 
 fn cycle_audio(session: &Session) {
@@ -795,6 +902,9 @@ fn on_prepared(app: &mut App, generation: u64, result: Result<Prepared, String>)
             session.report_position(&video);
             session.last_position = Instant::now();
             session.video = Some(video);
+            if !session.subtitles_on {
+                set_subtitle(session, None);
+            }
             Task::none()
         }
         Err(error) => {
@@ -842,6 +952,33 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Key(_) => {}
         Msg::Stop => return apply(app, PlayerCommand::Stop),
+        Msg::Escape => {
+            if app.video.menu.take().is_none() {
+                return apply(app, PlayerCommand::Stop);
+            }
+        }
+        Msg::ToggleMenu(kind) => {
+            app.video.show_controls();
+            app.video.menu = (app.video.menu != Some(kind)).then_some(kind);
+        }
+        Msg::CloseMenu => {
+            app.video.show_controls();
+            app.video.menu = None;
+        }
+        Msg::PickSubtitle(track) => {
+            app.video.show_controls();
+            app.video.menu = None;
+            if let Some(session) = &mut app.video.session {
+                set_subtitle(session, track);
+            }
+        }
+        Msg::PickAudio(track) => {
+            app.video.show_controls();
+            app.video.menu = None;
+            if let Some(video) = app.video.session.as_ref().and_then(|s| s.video.as_ref()) {
+                video.pipeline().set_property("current-audio", track);
+            }
+        }
         Msg::ToggleFullscreen => {
             app.video.fullscreen = !app.video.fullscreen;
             return set_fullscreen(app.video.fullscreen);
@@ -1099,13 +1236,13 @@ fn bottom_bar<'a>(state: &'a State, session: &'a Session, video: &'a Video) -> E
         toggle(
             Icon::Subtitles,
             session.subtitles_on,
-            command(PlayerCommand::CycleSubtitle),
+            Msg::ToggleMenu(TrackKind::Subtitles),
             "Subtitles (Ctrl+J)"
         ),
         control(
             Icon::Audio,
             22.0,
-            Some(command(PlayerCommand::CycleAudio)),
+            Some(Msg::ToggleMenu(TrackKind::Audio)),
             "Audio track (Ctrl+K)"
         ),
         control(
@@ -1126,6 +1263,74 @@ fn bottom_bar<'a>(state: &'a State, session: &'a Session, video: &'a Video) -> E
         )
         .width(Fill)
         .style(theme::scrim_bottom)
+        .into()
+}
+
+fn menu_entry<'a>(label: String, active: bool, message: Msg) -> Element<'a, Msg> {
+    let mark: Element<'a, Msg> = if active {
+        ui::icon(Icon::Check, 16.0, theme::TEXT)
+    } else {
+        Space::new().width(16).into()
+    };
+    button(
+        row![mark, text(label).size(theme::T_BODY)]
+            .spacing(theme::S2)
+            .align_y(Center),
+    )
+    .width(Fill)
+    .padding([theme::S2, theme::S3])
+    .style(theme::row_button)
+    .on_press(message)
+    .into()
+}
+
+/// The open list of tracks, above the buttons in the bottom right corner.
+fn track_menu<'a>(session: &Session, video: &Video, kind: TrackKind) -> Element<'a, Msg> {
+    let names = track_names(session, video, kind);
+    let pipeline = video.pipeline();
+    let mut list = column![].spacing(2);
+    let heading = match kind {
+        TrackKind::Subtitles => {
+            let current: i32 = pipeline.property("current-text");
+            let shown = (session.subtitles_on && !names.is_empty()).then_some(current);
+            list = list.push(menu_entry(
+                "None".to_owned(),
+                shown.is_none(),
+                Msg::PickSubtitle(None),
+            ));
+            for (index, name) in (0..).zip(names) {
+                let message = Msg::PickSubtitle(Some(index));
+                list = list.push(menu_entry(name, shown == Some(index), message));
+            }
+            "Subtitles"
+        }
+        TrackKind::Audio => {
+            let current: i32 = pipeline.property("current-audio");
+            if names.is_empty() {
+                list = list.push(ui::muted("No audio tracks"));
+            }
+            for (index, name) in (0..).zip(names) {
+                let message = Msg::PickAudio(index);
+                list = list.push(menu_entry(name, current == index, message));
+            }
+            "Audio"
+        }
+    };
+    let panel = container(
+        column![
+            container(text(heading).size(theme::T_SMALL).color(theme::TEXT_2))
+                .padding([theme::S1, theme::S3]),
+            container(scrollable(list).style(theme::scroll)).max_height(MENU_MAX_HEIGHT),
+        ]
+        .spacing(theme::S1),
+    )
+    .width(MENU_WIDTH)
+    .padding(theme::S2)
+    .style(theme::surface);
+    container(opaque(panel))
+        .align_right(Fill)
+        .align_bottom(Fill)
+        .padding(iced::padding::right(24).bottom(MENU_BOTTOM))
         .into()
 }
 
@@ -1257,7 +1462,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .style(theme::video),
     )
     .on_move(|_| Msg::Activity)
-    .on_press(Msg::Control(PlayerCommand::TogglePause))
+    // With a menu open, a click beside it only closes it.
+    .on_press(if state.menu.is_some() {
+        Msg::CloseMenu
+    } else {
+        Msg::Control(PlayerCommand::TogglePause)
+    })
     .on_double_click(Msg::ToggleFullscreen)
     .interaction(if visible {
         Interaction::Idle
@@ -1275,10 +1485,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
             container(middle).height(Fill),
             bottom
         ]);
+        if let (Some(kind), Some(video)) = (state.menu, &session.video) {
+            layers = layers.push(track_menu(session, video, kind));
+        }
     }
     // The preview takes the place of the skip button while it shows.
     let over_bar = visible.then(|| preview(state, session)).flatten();
-    layers = layers.push(over_bar.or_else(|| skip_button(session, &app.config.player)));
+    // An open track menu sits where the skip button would be.
+    let over_bar = over_bar.or_else(|| {
+        skip_button(session, &app.config.player).filter(|_| state.menu.is_none() || !visible)
+    });
+    layers = layers.push(over_bar);
     Element::from(layers).map(Message::Video)
 }
 
@@ -1341,6 +1558,19 @@ mod tests {
         assert_eq!(next_subtitle(1, 2, true), (1, false));
         assert_eq!(next_subtitle(1, 2, false), (0, true));
         assert_eq!(next_subtitle(-1, 0, true), (-1, false));
+    }
+
+    #[test]
+    fn tracks_are_named_by_language_then_title_then_position() {
+        let label = |language: Option<&str>, title: Option<&str>| track_label(1, language, title);
+        assert_eq!(label(Some("de"), None), "German");
+        assert_eq!(label(Some("jpn"), None), "Japanese");
+        assert_eq!(label(Some("GER"), Some("Signs")), "German · Signs");
+        assert_eq!(label(Some("en"), Some("English")), "English");
+        assert_eq!(label(Some("nl"), None), "NL");
+        assert_eq!(label(None, Some("Commentary")), "Commentary");
+        assert_eq!(label(Some("und"), None), "Track 2");
+        assert_eq!(label(None, Some("  ")), "Track 2");
     }
 
     #[test]
