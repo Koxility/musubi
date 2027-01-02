@@ -23,6 +23,7 @@ mod search;
 mod settings;
 mod setup;
 mod sidebar;
+mod subtitles;
 mod sync;
 mod theme;
 mod topbar;

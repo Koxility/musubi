@@ -35,6 +35,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
+use crate::subtitles::{Cues, Place, Source};
 use crate::{theme, ui};
 
 const REQUIRED_ELEMENTS: [&str; 5] = [
@@ -67,6 +68,14 @@ const PREVIEW_BOTTOM: f32 = 92.0;
 const MENU_BOTTOM: f32 = 66.0;
 const MENU_WIDTH: f32 = 260.0;
 const MENU_MAX_HEIGHT: f32 = 320.0;
+/// Text subtitles: height of a line as a share of the window, within limits.
+const SUBTITLE_SHARE: f32 = 0.042;
+const SUBTITLE_SIZE: (f32, f32) = (16.0, 46.0);
+/// Distance of subtitles from the edges, and clear of the title and the controls.
+const SUBTITLE_EDGE: f32 = 32.0;
+/// How long to wait for the next part of an external subtitle file.
+const SUBTITLE_TIMEOUT: u64 = 20;
+const SUBTITLE_UNDER_TITLE: f32 = 96.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -285,6 +294,61 @@ fn split_header(header: &str) -> Option<(&str, &str)> {
 pub struct Prepared {
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
+    cues: SharedCues,
+}
+
+/// Filled on GStreamer's threads, read when the picture is drawn.
+type SharedCues = Arc<std::sync::Mutex<Cues>>;
+
+fn lock(cues: &SharedCues) -> std::sync::MutexGuard<'_, Cues> {
+    // A poisoned lock still holds the lines collected so far.
+    cues.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Takes every plain text line off `pad` into `cues`. It goes no further: GStreamer's text
+/// overlay holds one line at a time and everything behind it would arrive too late.
+fn collect(pad: &gst::Pad, source: Source, cues: &SharedCues) {
+    let cues = cues.clone();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+        let kind = pad
+            .current_caps()
+            .and_then(|caps| caps.structure(0).map(|s| s.name().to_string()));
+        // The external file passes its pad unparsed and is read on its own. Every other
+        // track counts as one of the video's, even before it has a line to show.
+        if kind.as_deref() != Some("application/x-subtitle") {
+            lock(&cues).track(source);
+        }
+        if kind.as_deref() == Some("text/x-raw")
+            && let Some(buffer) = info.buffer()
+            && let (Some(start), Some(duration)) = (buffer.pts(), buffer.duration())
+            && let Ok(data) = buffer.map_readable()
+        {
+            let line = String::from_utf8_lossy(&data);
+            let end = start + duration;
+            lock(&cues).add(source, start.into(), end.into(), &line);
+            return gst::PadProbeReturn::Drop;
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
+/// Takes over drawing plain text subtitles from GStreamer. Without `assrender`, styled
+/// subtitles go through GStreamer's text overlay too, so it then has to keep drawing.
+fn take_over_text(element: &gst::Element) -> bool {
+    if gst::ElementFactory::find("assrender").is_none() {
+        return false;
+    }
+    let Some(bin) = element.downcast_ref::<gst::Bin>() else {
+        return false;
+    };
+    bin.connect_deep_element_added(|_, _, added| {
+        // No line reaches the overlay any more, so the picture must not wait for one.
+        if added.factory().is_some_and(|f| f.name() == "textoverlay") {
+            added.set_property("wait-text", false);
+        }
+    });
+    true
 }
 
 fn pipeline_error(pipeline: &gst::Pipeline) -> String {
@@ -304,8 +368,56 @@ fn wait_for_preroll(pipeline: &gst::Pipeline) -> Result<(), String> {
     result.map(|_| ()).map_err(|_| pipeline_error(pipeline))
 }
 
+/// Reads a whole external subtitle file into `cues`. Inside the playback pipeline its lines
+/// would only come one at a time. A styled file yields nothing here and is drawn by `assrender`.
+fn read_external(uri: &str, headers: &[(String, String)], cues: &SharedCues) -> Result<(), String> {
+    let source = gst::Element::make_from_uri(gst::URIType::Src, uri, None)
+        .map_err(|_| "the subtitle file has an unknown address".to_owned())?;
+    add_headers(&source, headers);
+    let sink = gst_app::AppSink::builder().sync(false).build();
+    let pipeline = gst::Pipeline::new();
+    let chain = [&source, sink.upcast_ref()];
+    pipeline.add_many(chain).map_err(|e| e.to_string())?;
+    gst::Element::link_many(chain).map_err(|e| e.to_string())?;
+    if pipeline.set_state(gst::State::Playing).is_err() {
+        let error = pipeline_error(&pipeline);
+        let _ = pipeline.set_state(gst::State::Null);
+        return Err(error);
+    }
+    let patience = gst::ClockTime::from_seconds(SUBTITLE_TIMEOUT);
+    let mut file = Vec::new();
+    while let Some(sample) = sink.try_pull_sample(patience) {
+        if let Some(buffer) = sample.buffer()
+            && let Ok(data) = buffer.map_readable()
+        {
+            file.extend_from_slice(&data);
+        }
+    }
+    let complete = sink.is_eos();
+    let _ = pipeline.set_state(gst::State::Null);
+    // Files that are not UTF-8 are in practice Western European ones.
+    let content = String::from_utf8(file)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
+    lock(cues).add_file(&content);
+    complete
+        .then_some(())
+        .ok_or_else(|| "the file did not arrive completely".to_owned())
+}
+
+/// Sends the Jellyfin login along, where the source is an HTTP one.
+fn add_headers(source: &gst::Element, headers: &[(String, String)]) {
+    if source.has_property("extra-headers", None) {
+        let mut structure = gst::Structure::new_empty("extra-headers");
+        for (name, value) in headers {
+            structure.set(name.as_str(), value.as_str());
+        }
+        source.set_property("extra-headers", &structure);
+    }
+}
+
 /// Öffnet einen Stream bis zum ersten Bild. Blockiert und läuft deshalb abseits des UI-Threads.
-fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
+/// `own_text` says whether the caller draws plain text subtitles itself.
+fn prepare(item: &PlayItem, headers: &[String], own_text: bool) -> Result<Prepared, String> {
     let description = format!("playbin video-sink=\"{VIDEO_SINK}\"");
     let element = gst::parse::launch(&description).map_err(|e| e.to_string())?;
     element.set_property("uri", item.url.expose_secret());
@@ -316,17 +428,21 @@ fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
         .iter()
         .filter_map(|h| split_header(h).map(|(n, v)| (n.to_owned(), v.to_owned())))
         .collect();
+    let login = extra.clone();
     element.connect("source-setup", false, move |args| {
         let source = args.get(1).and_then(|v| v.get::<gst::Element>().ok())?;
-        if source.has_property("extra-headers", None) {
-            let mut structure = gst::Structure::new_empty("extra-headers");
-            for (name, value) in &extra {
-                structure.set(name.as_str(), value.as_str());
-            }
-            source.set_property("extra-headers", &structure);
-        }
+        add_headers(&source, &extra);
         None
     });
+    let cues = SharedCues::default();
+    // A subtitle that cannot be read must not keep the video from playing.
+    if own_text
+        && let Some(subtitle) = item.subtitles.first()
+        && let Err(error) = read_external(subtitle.url.expose_secret(), &login, &cues)
+    {
+        tracing::warn!(%error, "the subtitle file could not be read");
+    }
+    let own_text = own_text && take_over_text(&element);
     let pipeline = element
         .downcast::<gst::Pipeline>()
         .map_err(|_| "unexpected GStreamer pipeline".to_owned())?;
@@ -335,7 +451,22 @@ fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
             .set_state(gst::State::Paused)
             .map_err(|_| pipeline_error(&pipeline))?;
         wait_for_preroll(&pipeline)?;
-        if let Some(start) = item.start_secs.filter(|s| *s > 0.0) {
+        let tracks: i32 = if own_text {
+            pipeline.property("n-text")
+        } else {
+            0
+        };
+        for index in 0..tracks {
+            let pad = pipeline.emit_by_name::<Option<gst::Pad>>("get-text-pad", &[&index]);
+            if let Some(pad) = pad {
+                collect(&pad, Source::Track(index), &cues);
+            }
+        }
+        // Lines read during preroll have passed already; seeking, if only to the start,
+        // sends them again.
+        let start = item.start_secs.filter(|s| *s > 0.0);
+        if start.is_some() || tracks > 0 {
+            let start = start.unwrap_or(0.0);
             pipeline
                 .seek_simple(
                     gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
@@ -354,7 +485,11 @@ fn prepare(item: &PlayItem, headers: &[String]) -> Result<Prepared, String> {
         Ok(sink)
     })();
     match opened {
-        Ok(sink) => Ok(Prepared { pipeline, sink }),
+        Ok(sink) => Ok(Prepared {
+            pipeline,
+            sink,
+            cues,
+        }),
         Err(error) => {
             let _ = pipeline.set_state(gst::State::Null);
             Err(error)
@@ -369,7 +504,7 @@ pub async fn prepare_clip(request: OpenRequest) -> Result<Prepared, String> {
         .iter()
         .map(|h| h.expose_secret().to_owned())
         .collect();
-    tokio::task::spawn_blocking(move || prepare(&request.first, &headers))
+    tokio::task::spawn_blocking(move || prepare(&request.first, &headers, false))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -412,6 +547,8 @@ struct Session {
     video: Option<Video>,
     playhead: Playhead,
     subtitles_on: bool,
+    /// Plain text lines of the current item.
+    cues: SharedCues,
     last_position: Instant,
     /// The parts of the current item that can be skipped.
     segments: Vec<Segment>,
@@ -563,6 +700,8 @@ pub enum Msg {
     /// `None` turns subtitles off.
     PickSubtitle(Option<i32>),
     PickAudio(i32),
+    /// The picture changed, so the subtitles may have to.
+    NewFrame,
 }
 
 fn command_stream(link: &VideoLink) -> impl iced::futures::Stream<Item = Message> + use<> {
@@ -616,7 +755,7 @@ fn load(app: &mut App, index: usize) -> Task<Message> {
     let generation = app.video.generation;
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || prepare(&item, &headers))
+            tokio::task::spawn_blocking(move || prepare(&item, &headers, true))
                 .await
                 .map_err(|e| e.to_string())?
         },
@@ -845,6 +984,7 @@ fn on_command(app: &mut App, command: Command) -> Task<Message> {
                 video: None,
                 playhead: Playhead::default(),
                 subtitles_on: true,
+                cues: SharedCues::default(),
                 last_position: Instant::now(),
                 segments: vec![],
                 auto_skipped: vec![],
@@ -888,6 +1028,9 @@ fn on_prepared(app: &mut App, generation: u64, result: Result<Prepared, String>)
         return Task::none();
     }
     let opened = result.and_then(|prepared| {
+        if let Some(session) = &mut app.video.session {
+            session.cues = prepared.cues;
+        }
         Video::from_gst_pipeline(prepared.pipeline, prepared.sink, None).map_err(|e| e.to_string())
     });
     match opened {
@@ -939,6 +1082,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
         }
         Msg::Activity => app.video.show_controls(),
+        Msg::NewFrame => {}
         Msg::Control(command) => return apply(app, command),
         Msg::Key(key) if app.video.is_active() => {
             return match key {
@@ -1334,6 +1478,49 @@ fn track_menu<'a>(session: &Session, video: &Video, kind: TrackKind) -> Element<
         .into()
 }
 
+/// The text lines due now, each at the top, middle or bottom of the window.
+fn subtitle_layer<'a>(session: &Session, video: &Video, controls: bool) -> Element<'a, Msg> {
+    let track: i32 = video.pipeline().property("current-text");
+    let due: Vec<(Place, String)> = lock(&session.cues)
+        .due(track, video.position())
+        .into_iter()
+        .map(|cue| (cue.place, cue.text.clone()))
+        .collect();
+    responsive(move |size| {
+        let text_size = (size.height * SUBTITLE_SHARE).clamp(SUBTITLE_SIZE.0, SUBTITLE_SIZE.1);
+        let block = |place: Place| {
+            let lines = due.iter().filter(|(p, _)| *p == place).map(|(_, line)| {
+                container(
+                    text(line.clone())
+                        .size(text_size)
+                        .color(theme::ON_VIDEO)
+                        .align_x(Center),
+                )
+                .padding([2.0, theme::S2])
+                .style(theme::on_picture)
+                .into()
+            });
+            container(column(lines).spacing(theme::S1).align_x(Center)).center_x(Fill)
+        };
+        let (top, bottom) = if controls {
+            (SUBTITLE_UNDER_TITLE, SKIP_BOTTOM)
+        } else {
+            (SUBTITLE_EDGE, SUBTITLE_EDGE)
+        };
+        stack![
+            block(Place::Top).padding(iced::padding::top(top)),
+            block(Place::Middle).center_y(Fill),
+            block(Place::Bottom)
+                .align_bottom(Fill)
+                .padding(iced::padding::bottom(bottom)),
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    })
+    .into()
+}
+
 fn loading<'a>() -> Element<'a, Msg> {
     center(
         column![
@@ -1451,6 +1638,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .height(Fill)
             .content_fit(ContentFit::Contain)
             .on_end_of_stream(Msg::EndOfStream)
+            .on_new_frame(Msg::NewFrame)
             .into(),
         None => loading(),
     };
@@ -1475,6 +1663,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Interaction::Hidden
     });
     let mut layers = stack![surface].width(Fill).height(Fill);
+    if let Some(video) = &session.video
+        && session.subtitles_on
+    {
+        layers = layers.push(subtitle_layer(session, video, visible));
+    }
     if visible {
         let (middle, bottom): (Element<'_, Msg>, Element<'_, Msg>) = match &session.video {
             Some(video) => (center_controls(video), bottom_bar(state, session, video)),

@@ -64,7 +64,7 @@ The GUI is pure Rust without system toolkits like GTK and looks the same on ever
 
 Videos play through `iced_video_player` on GStreamer.
 
-- The picture renders natively inside the Iced window, the controls sit on top, and the project needs no `unsafe` code of its own. `assrender` draws subtitles into the picture.
+- The picture renders natively inside the Iced window, the controls sit on top, and the project needs no `unsafe` code of its own. `assrender` draws styled (ASS) subtitles into the picture. Plain text subtitles are collected from the pipeline, or read from the external file, and drawn by the GUI (`subtitles.rs`): GStreamer's text overlay shows one line at a time.
 - `musubi-player` defines the `PlayerBackend` trait with commands and events. The GUI's `EmbeddedPlayer` implements it, so progress tracking and sync stay in the core and are tested there with a scripted player.
 - Streams open off the UI thread; afterwards the GStreamer objects live on the UI thread.
 - If GStreamer or a required plugin is missing, the app starts anyway. It shows a notice, and playing a title fails with a hint to install the plugins. Everything else, including AniList management, keeps working.
@@ -217,7 +217,8 @@ After an update that was started in the app, `updates::tick` in the GUI waits un
 
 ### Playback
 - Of several external subtitle files, only the first is loaded. Embedded tracks are not affected.
-- A subtitle that starts at exactly 0 s may be missing at startup.
+- Plain text subtitles are shown without italics.
+- After resuming inside a long text line from a track in the video, that line is missing until the next one.
 - The server decides whether to transcode. There are no custom profiles, only `max_bitrate`.
 
 ### Sync and AniList
