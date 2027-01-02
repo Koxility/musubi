@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use musubi_domain::{
     Episode, Featured, ItemKind, LibraryItem, Previews, Segment, SegmentKind, ShelfItem, Trailer,
+    german_track,
 };
 use serde::Deserialize;
 
@@ -159,6 +160,7 @@ pub struct ItemDto {
     pub series_name: Option<String>,
     pub index_number: Option<u32>,
     pub parent_index_number: Option<u32>,
+    pub path: Option<String>,
     pub child_count: Option<u32>,
     pub recursive_item_count: Option<u32>,
     pub local_trailer_count: Option<u32>,
@@ -207,6 +209,12 @@ impl ItemDto {
             unplayed_count: user.unplayed_item_count,
             position_secs: ticks_to_secs(user.playback_position_ticks),
             favorite: user.is_favorite,
+            // A series' path is its folder, which says nothing about the files in it.
+            german: self
+                .path
+                .as_deref()
+                .filter(|_| kind == ItemKind::Movie)
+                .and_then(german_track),
         })
     }
 
@@ -252,6 +260,7 @@ impl ItemDto {
             played: user.played,
             position_secs: ticks_to_secs(user.playback_position_ticks),
             has_image,
+            german: self.path.as_deref().and_then(german_track),
         }
     }
 
@@ -337,4 +346,27 @@ pub struct MediaStreamDto {
     pub is_external: bool,
     pub delivery_method: Option<String>,
     pub delivery_url: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use musubi_domain::GermanTrack;
+
+    #[test]
+    fn the_german_track_comes_from_files_never_from_a_series_folder() {
+        let dto = |kind: &str| -> ItemDto {
+            serde_json::from_value(serde_json::json!({
+                "Id": "1", "Name": "Show", "Type": kind, "Path": "/anime/Show German Sub.mkv",
+            }))
+            .expect("valid item")
+        };
+        let german = |kind| dto(kind).into_library_item().and_then(|item| item.german);
+        assert_eq!(german("Movie"), Some(GermanTrack::Sub));
+        assert_eq!(german("Series"), None);
+        assert_eq!(
+            dto("Episode").into_episode("s").german,
+            Some(GermanTrack::Sub)
+        );
+    }
 }

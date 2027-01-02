@@ -4,6 +4,10 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **German tags.** A title page shows *German* or *German Sub* when the file names of its movie or episodes say so (`German`, `German Dub`, `German Sub`, in any case and with spaces, dots, hyphens or underscores). Episodes carry their own tag when they differ.
+
 ## [0.10.5] - 2026-12-27
 
 ### Changed

@@ -1036,6 +1036,7 @@ pub mod tests {
             unplayed_count: None,
             position_secs: 0,
             favorite: false,
+            german: None,
         }
     }
 

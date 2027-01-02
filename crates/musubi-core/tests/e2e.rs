@@ -275,6 +275,7 @@ fn series() -> LibraryItem {
         unplayed_count: None,
         position_secs: 1,
         favorite: false,
+        german: None,
     }
 }
 
@@ -1934,6 +1935,7 @@ fn show_episode(id: &str, number: u32) -> Episode {
         played: false,
         position_secs: 0,
         has_image: false,
+        german: None,
     }
 }
 
