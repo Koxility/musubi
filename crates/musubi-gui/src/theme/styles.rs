@@ -205,6 +205,14 @@ pub fn on_picture(_: &Theme) -> container::Style {
     }
 }
 
+/// The dark box behind a subtitle; barely rounded, so several lines fit inside.
+pub fn subtitle_box(theme: &Theme) -> container::Style {
+    container::Style {
+        border: rounded(RADIUS),
+        ..on_picture(theme)
+    }
+}
+
 /// A fact about a title: outlined, without a meaning of its own.
 pub fn fact(_: &Theme) -> container::Style {
     container::Style {

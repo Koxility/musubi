@@ -6,11 +6,12 @@
 use iced::{Font, font};
 
 /// The font files, as they are loaded at startup.
-pub const FONT_FILES: [&[u8]; 5] = [
+pub const FONT_FILES: [&[u8]; 6] = [
     include_bytes!("../../fonts/NotoSans-Regular.ttf"),
     include_bytes!("../../fonts/NotoSans-Medium.ttf"),
     include_bytes!("../../fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../../fonts/NotoSans-Bold.ttf"),
+    include_bytes!("../../fonts/NotoSans-Italic.ttf"),
     include_bytes!("../../fonts/GeistMono-Regular.ttf"),
 ];
 
@@ -21,6 +22,11 @@ pub const MEDIUM: Font = Font {
 };
 pub const SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
+    ..BODY
+};
+/// Italic words in subtitles.
+pub const ITALIC: Font = Font {
+    style: font::Style::Italic,
     ..BODY
 };
 /// Titles and headings. The same family as the text, set apart by weight and size alone.

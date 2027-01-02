@@ -3,7 +3,9 @@
 use iced::widget::{column, container, row, slider, text};
 use iced::{Center, Element, Fill, Task};
 use musubi_core::domain::{ItemKind, KuraAccount, SegmentKind, format_size};
-use musubi_core::{BannerSource, Config, PlayerConfig, Service, SkipMode};
+use musubi_core::{
+    BannerSource, Config, PlayerConfig, Service, SkipMode, SubtitleSize, SubtitleStyle,
+};
 
 use crate::anilist_login::{self, Outcome};
 use crate::app::{App, COMMIT, Message, Page, VERSION};
@@ -170,6 +172,8 @@ pub enum Edit {
     Notify(bool),
     NotifyOnServer(bool),
     Skip(SegmentKind, SkipMode),
+    SubtitleSize(SubtitleSize),
+    SubtitleStyle(SubtitleStyle),
     SkipTimesOnline(bool),
 }
 
@@ -249,6 +253,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 Edit::NotifyOnServer(v) => s.notify_on_server = v,
                 Edit::Skip(kind, mode) => *s.player.skip_mode_mut(kind) = mode,
                 Edit::SkipTimesOnline(v) => s.player.skip_times_online = v,
+                Edit::SubtitleSize(v) => s.player.subtitle_size = v,
+                Edit::SubtitleStyle(v) => s.player.subtitle_style = v,
             }
             if saves {
                 return save(app);
@@ -461,6 +467,37 @@ fn keep<'a>(is_connected: bool) -> Option<Element<'a, Msg>> {
 
 fn half<'a>(field: Element<'a, Msg>) -> Element<'a, Msg> {
     container(field).width(Fill).into()
+}
+
+/// How plain text subtitles are drawn, one row of choices each.
+fn subtitle_look(player: &PlayerConfig) -> Element<'_, Msg> {
+    let sizes = [
+        ("Small", SubtitleSize::Small),
+        ("Medium", SubtitleSize::Medium),
+        ("Large", SubtitleSize::Large),
+    ]
+    .map(|(label, size)| {
+        let active = player.subtitle_size == size;
+        (label, active, Msg::Edit(Edit::SubtitleSize(size)))
+    });
+    let styles = [
+        ("Shadow", SubtitleStyle::Shadow),
+        ("Dark box", SubtitleStyle::Box),
+    ]
+    .map(|(label, style)| {
+        let active = player.subtitle_style == style;
+        (label, active, Msg::Edit(Edit::SubtitleStyle(style)))
+    });
+    ui::panel(
+        "Subtitles",
+        Some("Styled (ASS) subtitles keep the look their authors gave them."),
+        None,
+        column![
+            ui::choices("Size", sizes),
+            ui::choices("Background", styles)
+        ]
+        .spacing(theme::S4),
+    )
 }
 
 /// What the player does with intros, recaps and credits, one row of choices each.
@@ -859,7 +896,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .map(|part| part.map(Message::Settings))
             .into(),
         Tab::Home => vec![banner(app).map(Message::Settings)],
-        Tab::Playback => [player(s), skipping(&s.player)]
+        Tab::Playback => [player(s), subtitle_look(&s.player), skipping(&s.player)]
             .map(|part| part.map(Message::Settings))
             .into(),
         Tab::Downloads => vec![downloads::view(app)],

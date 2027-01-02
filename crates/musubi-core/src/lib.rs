@@ -44,5 +44,6 @@ pub use musubi_player::{
 };
 pub use musubi_store::{
     AniListLoginFlow, BannerSource, Config, OutboxItem, OutboxOp, Paths, PlayerConfig,
-    ReviewCandidate, ReviewItem, SkipMode, SyncLogEntry, ViewConfig, ViewMode, ViewSize,
+    ReviewCandidate, ReviewItem, SkipMode, SubtitleSize, SubtitleStyle, SyncLogEntry, ViewConfig,
+    ViewMode, ViewSize,
 };

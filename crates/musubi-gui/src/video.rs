@@ -17,15 +17,17 @@ use gstreamer_app as gst_app;
 use iced::mouse::Interaction;
 use iced::widget::image::Handle;
 use iced::widget::{
-    Space, button, center, column, container, image, mouse_area, opaque, responsive, row,
-    scrollable, slider, stack, text,
+    Space, button, center, column, container, image, mouse_area, opaque, responsive, rich_text,
+    row, scrollable, slider, span, stack, text,
 };
 use iced::{
     Center, Color, ContentFit, Element, Fill, Rectangle, Right, Subscription, Task, window,
 };
 use iced_video_player::{Video, VideoPlayer};
 use musubi_core::domain::{Previews, Segment, SegmentKind, SkipTarget, segment_at};
-use musubi_core::{PlayerBackend, PlayerCommand, PlayerConfig, SkipMode};
+use musubi_core::{
+    PlayerBackend, PlayerCommand, PlayerConfig, SkipMode, SubtitleSize, SubtitleStyle,
+};
 use musubi_player::{
     EndReason, OpenRequest, PlayItem, PlayerEvent, PlayerSession, Result as PlayerResult,
     SessionHandle, SubtitleTrack,
@@ -35,7 +37,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
-use crate::subtitles::{Cues, Place, Source};
+use crate::subtitles::{Cues, Place, Run, Source};
 use crate::{theme, ui};
 
 const REQUIRED_ELEMENTS: [&str; 5] = [
@@ -68,13 +70,29 @@ const PREVIEW_BOTTOM: f32 = 92.0;
 const MENU_BOTTOM: f32 = 66.0;
 const MENU_WIDTH: f32 = 260.0;
 const MENU_MAX_HEIGHT: f32 = 320.0;
-/// Text subtitles: height of a line as a share of the window, within limits.
-const SUBTITLE_SHARE: f32 = 0.042;
-const SUBTITLE_SIZE: (f32, f32) = (16.0, 46.0);
+/// Text subtitles: limits of the font size. Their height as a share of the window is chosen
+/// in the settings.
+const SUBTITLE_SIZE: (f32, f32) = (14.0, 64.0);
 /// Distance of subtitles from the edges, and clear of the title and the controls.
 const SUBTITLE_EDGE: f32 = 32.0;
+/// Room left and right of a subtitle, as a share of the picture's width.
+const SUBTITLE_SIDE: f32 = 0.05;
+/// Where the copies that shade a subtitle letter lie: a thin rim and a drop to the lower right.
+const SUBTITLE_SHADOW: [(f32, f32); 9] = [
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (-1.0, 1.0),
+    (0.0, 1.0),
+    (1.0, 1.0),
+    (2.0, 2.0),
+];
 /// How long to wait for the next part of an external subtitle file.
 const SUBTITLE_TIMEOUT: u64 = 20;
+/// The same for a track the server has to cut out of the video first, which takes a while.
+const EXTRACT_TIMEOUT: u64 = 90;
 const SUBTITLE_UNDER_TITLE: f32 = 96.0;
 
 #[derive(Debug, Clone)]
@@ -370,7 +388,13 @@ fn wait_for_preroll(pipeline: &gst::Pipeline) -> Result<(), String> {
 
 /// Reads a whole external subtitle file into `cues`. Inside the playback pipeline its lines
 /// would only come one at a time. A styled file yields nothing here and is drawn by `assrender`.
-fn read_external(uri: &str, headers: &[(String, String)], cues: &SharedCues) -> Result<(), String> {
+fn read_subtitle_file(
+    uri: &str,
+    headers: &[(String, String)],
+    source_of_lines: Source,
+    patience: u64,
+    cues: &SharedCues,
+) -> Result<(), String> {
     let source = gst::Element::make_from_uri(gst::URIType::Src, uri, None)
         .map_err(|_| "the subtitle file has an unknown address".to_owned())?;
     add_headers(&source, headers);
@@ -384,7 +408,7 @@ fn read_external(uri: &str, headers: &[(String, String)], cues: &SharedCues) -> 
         let _ = pipeline.set_state(gst::State::Null);
         return Err(error);
     }
-    let patience = gst::ClockTime::from_seconds(SUBTITLE_TIMEOUT);
+    let patience = gst::ClockTime::from_seconds(patience);
     let mut file = Vec::new();
     while let Some(sample) = sink.try_pull_sample(patience) {
         if let Some(buffer) = sample.buffer()
@@ -398,7 +422,7 @@ fn read_external(uri: &str, headers: &[(String, String)], cues: &SharedCues) -> 
     // Files that are not UTF-8 are in practice Western European ones.
     let content = String::from_utf8(file)
         .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
-    lock(cues).add_file(&content);
+    lock(cues).set_file(source_of_lines, &content);
     complete
         .then_some(())
         .ok_or_else(|| "the file did not arrive completely".to_owned())
@@ -438,7 +462,13 @@ fn prepare(item: &PlayItem, headers: &[String], own_text: bool) -> Result<Prepar
     // A subtitle that cannot be read must not keep the video from playing.
     if own_text
         && let Some(subtitle) = item.subtitles.first()
-        && let Err(error) = read_external(subtitle.url.expose_secret(), &login, &cues)
+        && let Err(error) = read_subtitle_file(
+            subtitle.url.expose_secret(),
+            &login,
+            Source::External,
+            SUBTITLE_TIMEOUT,
+            &cues,
+        )
     {
         tracing::warn!(%error, "the subtitle file could not be read");
     }
@@ -484,6 +514,25 @@ fn prepare(item: &PlayItem, headers: &[String], own_text: bool) -> Result<Prepar
             .ok_or_else(|| "the video sink is missing".to_owned())?;
         Ok(sink)
     })();
+    // Whole files of the tracks inside the video: a line that began before the point
+    // playback starts or jumps to is only in there. With an external file, GStreamer
+    // numbers the tracks differently, so the lines read while playing have to do.
+    if opened.is_ok() && own_text && item.subtitles.is_empty() && !item.embedded.is_empty() {
+        let (tracks, login, cues) = (item.embedded.clone(), login.clone(), cues.clone());
+        std::thread::spawn(move || {
+            for subtitle in tracks {
+                if let Err(error) = read_subtitle_file(
+                    subtitle.url.expose_secret(),
+                    &login,
+                    Source::Track(subtitle.track),
+                    EXTRACT_TIMEOUT,
+                    &cues,
+                ) {
+                    tracing::warn!(%error, track = subtitle.track, "a subtitle track could not be read");
+                }
+            }
+        });
+    }
     match opened {
         Ok(sink) => Ok(Prepared {
             pipeline,
@@ -1478,29 +1527,66 @@ fn track_menu<'a>(session: &Session, video: &Video, kind: TrackKind) -> Element<
         .into()
 }
 
+/// How the settings want plain text subtitles.
+#[derive(Clone, Copy)]
+struct Look {
+    size: SubtitleSize,
+    style: SubtitleStyle,
+}
+
+impl Look {
+    /// Height of a line as a share of the window.
+    fn share(self) -> f32 {
+        match self.size {
+            SubtitleSize::Small => 0.034,
+            SubtitleSize::Medium => 0.042,
+            SubtitleSize::Large => 0.054,
+        }
+    }
+}
+
 /// The text lines due now, each at the top, middle or bottom of the window.
-fn subtitle_layer<'a>(session: &Session, video: &Video, controls: bool) -> Element<'a, Msg> {
+fn subtitle_layer<'a>(
+    session: &Session,
+    video: &Video,
+    controls: bool,
+    config: &PlayerConfig,
+) -> Element<'a, Msg> {
     let track: i32 = video.pipeline().property("current-text");
-    let due: Vec<(Place, String)> = lock(&session.cues)
+    let due = lock(&session.cues)
         .due(track, video.position())
         .into_iter()
-        .map(|cue| (cue.place, cue.text.clone()))
+        .map(|cue| (cue.place, cue.runs.clone()))
         .collect();
+    let (width, height) = video.size();
+    let look = Look {
+        size: config.subtitle_size,
+        style: config.subtitle_style,
+    };
+    subtitle_overlay(due, width as f32 / height.max(1) as f32, controls, look)
+}
+
+/// `aspect` is the picture's width by its height; lines stay within the picture.
+fn subtitle_overlay<'a>(
+    due: Vec<(Place, Vec<Run>)>,
+    aspect: f32,
+    controls: bool,
+    look: Look,
+) -> Element<'a, Msg> {
     responsive(move |size| {
-        let text_size = (size.height * SUBTITLE_SHARE).clamp(SUBTITLE_SIZE.0, SUBTITLE_SIZE.1);
+        let text_size = (size.height * look.share()).clamp(SUBTITLE_SIZE.0, SUBTITLE_SIZE.1);
+        let picture = size.width.min(size.height * aspect);
+        let side = (size.width - picture) / 2.0 + picture * SUBTITLE_SIDE;
+        let sides = iced::padding::left(side).right(side);
         let block = |place: Place| {
-            let lines = due.iter().filter(|(p, _)| *p == place).map(|(_, line)| {
-                container(
-                    text(line.clone())
-                        .size(text_size)
-                        .color(theme::ON_VIDEO)
-                        .align_x(Center),
-                )
-                .padding([2.0, theme::S2])
-                .style(theme::on_picture)
-                .into()
-            });
-            container(column(lines).spacing(theme::S1).align_x(Center)).center_x(Fill)
+            let lines = due
+                .iter()
+                .filter(|(p, _)| *p == place)
+                .map(|(_, runs)| match look.style {
+                    SubtitleStyle::Shadow => shaded(runs, text_size),
+                    SubtitleStyle::Box => boxed(runs, text_size),
+                });
+            container(column(lines).spacing(theme::S1).width(Fill)).width(Fill)
         };
         let (top, bottom) = if controls {
             (SUBTITLE_UNDER_TITLE, SKIP_BOTTOM)
@@ -1508,17 +1594,62 @@ fn subtitle_layer<'a>(session: &Session, video: &Video, controls: bool) -> Eleme
             (SUBTITLE_EDGE, SUBTITLE_EDGE)
         };
         stack![
-            block(Place::Top).padding(iced::padding::top(top)),
-            block(Place::Middle).center_y(Fill),
+            block(Place::Top).padding(sides.top(top)),
+            block(Place::Middle).padding(sides).center_y(Fill),
             block(Place::Bottom)
                 .align_bottom(Fill)
-                .padding(iced::padding::bottom(bottom)),
+                .padding(sides.bottom(bottom)),
         ]
         .width(Fill)
         .height(Fill)
         .into()
     })
     .into()
+}
+
+/// The words of one subtitle, italic ones slanted.
+fn words<'a>(runs: &[Run], size: f32) -> iced::widget::text::Rich<'a, (), Msg> {
+    let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = runs
+        .iter()
+        .map(|run| {
+            span(run.text.clone()).font(if run.italic {
+                theme::ITALIC
+            } else {
+                theme::SEMIBOLD
+            })
+        })
+        .collect();
+    rich_text(spans).size(size).align_x(Center)
+}
+
+/// One subtitle in white over dark copies of itself.
+fn shaded<'a>(runs: &[Run], size: f32) -> Element<'a, Msg> {
+    const REACH: f32 = 2.0;
+    // Every copy gets the same room, so all of them break into lines alike.
+    let copy = |(x, y): (f32, f32), color| {
+        container(words(runs, size).color(color).width(Fill)).padding(
+            iced::padding::left(REACH + x)
+                .right(REACH - x)
+                .top(REACH + y)
+                .bottom(REACH - y),
+        )
+    };
+    SUBTITLE_SHADOW
+        .iter()
+        .fold(stack![], |layers, &at| {
+            layers.push(copy(at, theme::ON_VIDEO_SHADOW))
+        })
+        .push(copy((0.0, 0.0), theme::ON_VIDEO))
+        .width(Fill)
+        .into()
+}
+
+/// One subtitle in white on a dark box.
+fn boxed<'a>(runs: &[Run], size: f32) -> Element<'a, Msg> {
+    let plate = container(words(runs, size).color(theme::ON_VIDEO))
+        .padding([theme::S1, theme::S3])
+        .style(theme::subtitle_box);
+    container(plate).center_x(Fill).into()
 }
 
 fn loading<'a>() -> Element<'a, Msg> {
@@ -1666,7 +1797,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(video) = &session.video
         && session.subtitles_on
     {
-        layers = layers.push(subtitle_layer(session, video, visible));
+        layers = layers.push(subtitle_layer(session, video, visible, &app.config.player));
     }
     if visible {
         let (middle, bottom): (Element<'_, Msg>, Element<'_, Msg>) = match &session.video {
@@ -1702,6 +1833,7 @@ mod tests {
             title: title.to_owned(),
             start_secs: None,
             subtitles: vec![],
+            embedded: Vec::new(),
         }
     }
 

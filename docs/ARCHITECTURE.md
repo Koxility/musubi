@@ -217,8 +217,7 @@ After an update that was started in the app, `updates::tick` in the GUI waits un
 
 ### Playback
 - Of several external subtitle files, only the first is loaded. Embedded tracks are not affected.
-- Plain text subtitles are shown without italics.
-- After resuming inside a long text line from a track in the video, that line is missing until the next one.
+- A text line from a track in the video that began before a resume or jump point is only there once the whole track has been fetched from the server (`PlaybackInfo` tracks, direct streams only). Downloads, and videos that also have an external subtitle file, miss that one line.
 - The server decides whether to transcode. There are no custom profiles, only `max_bitrate`.
 
 ### Sync and AniList

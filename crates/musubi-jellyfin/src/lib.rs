@@ -105,6 +105,14 @@ pub struct ExternalSubtitle {
     pub format: String,
 }
 
+/// A plain text subtitle inside the video file, which the server can hand out as a whole.
+#[derive(Debug, Clone)]
+pub struct EmbeddedSubtitle {
+    /// Its place among the subtitle tracks inside the file, counted from 0.
+    pub track: u32,
+    pub url: SecretString,
+}
+
 /// What a download needs to know about a movie's or episode's file before it starts.
 #[derive(Debug, Clone)]
 pub struct MediaFile {
@@ -162,6 +170,8 @@ pub struct PlaybackTarget {
     /// Die URL kann bei Transcoding einen API-Key enthalten und wird nie geloggt.
     pub url: SecretString,
     pub subtitles: Vec<ExternalSubtitle>,
+    /// Only for a direct stream; a transcode leaves the tracks of the file behind.
+    pub embedded_text: Vec<EmbeddedSubtitle>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -889,7 +899,12 @@ impl Client {
         };
 
         let subtitles = self.external_subtitles(item_id, &source);
+        let embedded_text = match play_method {
+            PlayMethod::Transcode => Vec::new(),
+            _ => self.embedded_text(item_id, &source),
+        };
         Ok(PlaybackTarget {
+            embedded_text,
             item_id: item_id.to_owned(),
             media_source_id: source.id,
             play_session_id,
@@ -925,6 +940,33 @@ impl Client {
                     language: s.language.clone(),
                     format: format.to_owned(),
                 })
+            })
+            .collect()
+    }
+
+    /// The plain text subtitles inside the video file. Styled ones are drawn by the player.
+    fn embedded_text(&self, item_id: &str, source: &MediaSourceDto) -> Vec<EmbeddedSubtitle> {
+        let mut inside: Vec<_> = source
+            .media_streams
+            .iter()
+            .filter(|s| s.stream_type.as_deref() == Some("Subtitle") && !s.is_external)
+            .collect();
+        inside.sort_by_key(|s| s.index);
+        inside
+            .into_iter()
+            .zip(0..)
+            .filter(|(s, _)| {
+                matches!(
+                    s.codec.as_deref(),
+                    Some("subrip" | "srt" | "webvtt" | "mov_text")
+                )
+            })
+            .map(|(s, track)| EmbeddedSubtitle {
+                track,
+                url: SecretString::from(self.url(&format!(
+                    "Videos/{item_id}/{}/Subtitles/{}/Stream.srt",
+                    source.id, s.index
+                ))),
             })
             .collect()
     }

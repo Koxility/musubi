@@ -136,6 +136,27 @@ pub struct PlayerConfig {
     pub skip_credits: SkipMode,
     /// Ask TheIntroDB for the times when the Jellyfin server has none.
     pub skip_times_online: bool,
+    /// How plain text subtitles are drawn; styled ones bring their own look.
+    pub subtitle_size: SubtitleSize,
+    pub subtitle_style: SubtitleStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleStyle {
+    #[default]
+    Shadow,
+    /// On a dark box.
+    Box,
 }
 
 /// What the player does when a part comes up that can be skipped.
@@ -182,6 +203,8 @@ impl Default for PlayerConfig {
             skip_recap: SkipMode::default(),
             skip_credits: SkipMode::default(),
             skip_times_online: true,
+            subtitle_size: SubtitleSize::default(),
+            subtitle_style: SubtitleStyle::default(),
         }
     }
 }
