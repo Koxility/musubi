@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::GermanTrack;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {
     pub id: String,
@@ -41,6 +43,9 @@ pub struct LibraryItem {
     /// Marked as a favorite in Jellyfin. Missing in caches from older versions.
     #[serde(default)]
     pub favorite: bool,
+    /// German audio or subtitles named by a movie's file. Series carry it per episode.
+    #[serde(default)]
+    pub german: Option<GermanTrack>,
 }
 
 /// Eintrag eines Regals auf der Startseite.
@@ -154,6 +159,9 @@ pub struct Episode {
     pub played: bool,
     pub position_secs: u64,
     pub has_image: bool,
+    /// German audio or subtitles named by the episode's file.
+    #[serde(default)]
+    pub german: Option<GermanTrack>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

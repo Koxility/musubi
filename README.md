@@ -23,7 +23,7 @@ Musubi (結び, "knot, connection") is a desktop app for Linux that ties two thi
 
 - A home screen with a banner of random titles from your library, what to continue, what was added recently, your favorites and two genres.
 - Your library as a grid or a list, with search, filters for genre, year, status and type, and a page per title with seasons and episodes. A heart on that page marks a Jellyfin favorite, and your favorites have their own tab.
-- A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle track switching, styled ASS subtitles.
+- A built-in player inside the window: resume, next and previous episode, autoplay, audio and subtitle lists, styled ASS subtitles, German tags from file names.
 - Preview pictures while you seek, if your server has them.
 - Media keys and your desktop's media controls work, and the screen stays on while a video plays.
 - A button to skip intros, recaps and credits, or skipping them automatically.
@@ -224,7 +224,7 @@ Under *Settings → General* you can switch this off, or let Musubi start with y
 | `Ctrl+F` | Search |
 | `Ctrl` + mouse wheel | Library, AniList: size of the covers |
 | `Ctrl+R` | Refresh |
-| `Esc` | Close a dialog, the detail page or the player |
+| `Esc` | Close a dialog, a track list, the detail page or the player |
 | `Space` / `Ctrl+P` | Play / pause |
 | `←` / `→` | Seek 10 s (in the player) |
 | `F` / `M` | Fullscreen / mute (in the player) |

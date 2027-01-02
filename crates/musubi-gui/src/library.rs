@@ -7,8 +7,8 @@ use iced::widget::{
 use iced::{Bottom, Center, Color, Element, Fill, Task};
 use musubi_core::domain::{DownloadState, Episode, ListEntry, ListStatus, MediaKind};
 use musubi_core::domain::{
-    ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort, Mapping,
-    MappingSource, is_unsure, season_mappings,
+    GermanTrack, ItemKind, Library, LibraryFilters, LibraryItem, LibraryQuery, LibrarySort,
+    Mapping, MappingSource, is_unsure, season_mappings,
 };
 use musubi_core::{EpisodeRow, LibraryRow, ViewConfig, ViewMode, ViewSize};
 
@@ -1279,11 +1279,35 @@ pub fn view(app: &App) -> Element<'_, Message> {
     page.map(Message::Library)
 }
 
+/// Each German track among `tracks` once, dub before subtitles.
+fn german_tags(tracks: impl IntoIterator<Item = Option<GermanTrack>>) -> Vec<GermanTrack> {
+    let found: Vec<GermanTrack> = tracks.into_iter().flatten().collect();
+    [GermanTrack::Dub, GermanTrack::Sub]
+        .into_iter()
+        .filter(|tag| found.contains(tag))
+        .collect()
+}
+
+/// Whether not all of `tracks` are the same, so each episode has to say what it has.
+fn mixed(tracks: impl IntoIterator<Item = Option<GermanTrack>>) -> bool {
+    let mut tracks = tracks.into_iter();
+    let first = tracks.next();
+    tracks.any(|track| Some(track) != first)
+}
+
+fn german_label(track: GermanTrack) -> &'static str {
+    match track {
+        GermanTrack::Dub => "German",
+        GermanTrack::Sub => "German Sub",
+    }
+}
+
 fn episode_card<'a>(
     app: &'a App,
     item: &'a LibraryItem,
     row_data: &'a EpisodeRow,
     width: f32,
+    show_german: bool,
 ) -> Element<'a, Msg> {
     let episode = &row_data.episode;
     let size = (width, (width * 9.0 / 16.0).floor());
@@ -1328,6 +1352,9 @@ fn episode_card<'a>(
         .height(size.1),
     );
     let mut marks = row![].spacing(theme::S1).align_y(Center);
+    if show_german && let Some(track) = episode.german {
+        marks = marks.push(ui::tag(german_label(track), theme::TEXT));
+    }
     if episode.played {
         marks = marks.push(ui::tag("Watched", theme::OK));
     }
@@ -1379,13 +1406,16 @@ fn episode_grid<'a>(
     app: &'a App,
     item: &'a LibraryItem,
     rows: Vec<&'a EpisodeRow>,
+    show_german: bool,
 ) -> Element<'a, Msg> {
     responsive(move |size| {
         let (columns, width) = ui::fit(size.width, ui::WIDE, ui::GAP);
         let lines = rows.chunks(columns).map(|chunk| {
-            row(chunk.iter().map(|e| episode_card(app, item, e, width)))
-                .spacing(ui::GAP)
-                .into()
+            row(chunk
+                .iter()
+                .map(|e| episode_card(app, item, e, width, show_german)))
+            .spacing(ui::GAP)
+            .into()
         });
         column(lines).spacing(theme::S5).into()
     })
@@ -1741,6 +1771,9 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
         .then(|| ImageKey::Backdrop(item.id.clone()));
     let backdrop = ui::picture(&app.images, backdrop_key, Fill, BACKDROP_HEIGHT, want);
     let poster_key = item.has_poster.then(|| ImageKey::Poster(item.id.clone()));
+    let german = german_tags(
+        std::iter::once(item.german).chain(detail.episodes.iter().map(|e| e.episode.german)),
+    );
     let facts: Vec<String> = [
         item.year.map(|y| y.to_string()),
         item.status.clone(),
@@ -1752,6 +1785,11 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
     .into_iter()
     .flatten()
     .chain(item.genres.iter().take(3).cloned())
+    .chain(
+        german
+            .into_iter()
+            .map(|track| german_label(track).to_owned()),
+    )
     .collect();
     let next_episode = detail
         .episodes
@@ -1860,7 +1898,8 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
                 .padding([theme::S4, 0.0])
                 .into()
         } else {
-            episode_grid(app, item, episodes)
+            let show_german = mixed(detail.episodes.iter().map(|e| e.episode.german));
+            episode_grid(app, item, episodes, show_german)
         };
         body = body.push(
             container(column![season_tabs(detail), list].spacing(theme::S4))
@@ -1878,6 +1917,26 @@ pub fn detail_view(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_collects_its_german_tracks_once_dub_first() {
+        use GermanTrack::{Dub, Sub};
+        assert_eq!(
+            german_tags([Some(Sub), None, Some(Dub), Some(Sub)]),
+            vec![Dub, Sub]
+        );
+        assert_eq!(german_tags([None, None]), Vec::<GermanTrack>::new());
+    }
+
+    #[test]
+    fn episodes_are_marked_only_when_they_differ() {
+        use GermanTrack::{Dub, Sub};
+        assert!(!mixed([Some(Dub), Some(Dub)]));
+        assert!(!mixed([None, None]));
+        assert!(!mixed([]));
+        assert!(mixed([Some(Dub), Some(Sub)]));
+        assert!(mixed([Some(Sub), None]));
+    }
 
     #[test]
     fn query_reflects_filters_and_ignores_all() {
@@ -1926,6 +1985,7 @@ mod tests {
                 unplayed_count: None,
                 position_secs: 0,
                 favorite: false,
+                german: None,
             },
             mappings: vec![],
             entry: None,

@@ -4,6 +4,16 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
+### Added
+
+- **German tags.** A title page shows *German* or *German Sub* when the file names of its movie or episodes say so (`German`, `German Dub`, `German Sub`, in any case and with spaces, dots, hyphens or underscores). Episodes carry their own tag when they differ.
+
+### Changed
+
+- **Pick audio and subtitles from a list.** The two buttons in the player open a list of tracks, subtitles with *None*. `Ctrl+J` and `Ctrl+K` still switch to the next one, and `Esc` closes an open list before it leaves the player.
+
 ## [0.10.5] - 2026-12-27
 
 ### Changed
@@ -342,6 +352,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.11.0]: https://github.com/Koxility/musubi/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Koxility/musubi/releases/tag/v0.10.1
 [0.10.0]: https://github.com/Koxility/musubi/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Koxility/musubi/releases/tag/v0.9.0

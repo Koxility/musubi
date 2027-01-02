@@ -748,7 +748,7 @@ impl App {
                 return Task::batch([kura::tick(self), hero::tick(self), updates::tick(self)]);
             }
             Message::Escape if self.video.is_active() => {
-                return video::update(self, video::Msg::Stop);
+                return video::update(self, video::Msg::Escape);
             }
             Message::Escape => return self.on_escape(),
             Message::ToggleHelp => {
@@ -1036,6 +1036,7 @@ pub mod tests {
             unplayed_count: None,
             position_secs: 0,
             favorite: false,
+            german: None,
         }
     }
 

@@ -444,7 +444,7 @@ impl Client {
             ("userId", user_id.to_owned()),
             ("recursive", "true".to_owned()),
             ("includeItemTypes", types.to_owned()),
-            ("fields", "Overview,Genres,ProviderIds".to_owned()),
+            ("fields", "Overview,Genres,ProviderIds,Path".to_owned()),
             ("enableUserData", "true".to_owned()),
             ("sortBy", sort_by.to_owned()),
             ("sortOrder", order.to_owned()),
@@ -546,7 +546,7 @@ impl Client {
                 &format!("Shows/{series_id}/Episodes"),
                 &[
                     ("userId", user_id.to_owned()),
-                    ("fields", "Overview".to_owned()),
+                    ("fields", "Overview,Path".to_owned()),
                     ("enableUserData", "true".to_owned()),
                     ("isMissing", "false".to_owned()),
                 ],
@@ -691,7 +691,7 @@ impl Client {
             ("imageTypes", "Backdrop".to_owned()),
             (
                 "fields",
-                "Overview,Genres,ProviderIds,ChildCount,RecursiveItemCount,RemoteTrailers,\
+                "Overview,Genres,ProviderIds,Path,ChildCount,RecursiveItemCount,RemoteTrailers,\
                  LocalTrailerCount"
                     .to_owned(),
             ),

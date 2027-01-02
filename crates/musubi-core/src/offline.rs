@@ -140,6 +140,7 @@ impl Core {
                     played,
                     position_secs,
                     has_image: false,
+                    german: None,
                 }
             })
             .collect();
@@ -198,6 +199,7 @@ impl Core {
                 unplayed_count: None,
                 position_secs: 0,
                 favorite: false,
+                german: None,
             });
         self.play(&item, series.then_some(item_id)).await
     }

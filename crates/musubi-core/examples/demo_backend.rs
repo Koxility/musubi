@@ -271,6 +271,18 @@ fn episode_json(series: &str, title: &str, number: u32, position_ticks: u64) -> 
     })
 }
 
+/// A file name as a real library would have it. Which German track it announces depends on
+/// the title, so the demo shows every case.
+fn demo_path(series: &str, number: u32) -> String {
+    let dub = match SHOWS.iter().position(|s| s.0 == series).unwrap_or(0) % 3 {
+        0 => true,
+        1 => false,
+        _ => number <= 2,
+    };
+    let track = if dub { "German.Dub" } else { "German Sub" };
+    format!("/anime/{series}/{series} - {number:02} {track}.mkv")
+}
+
 fn media_json(id: i64, title: &str, year: i32, episodes: u32) -> Value {
     // Jeder zweite Titel läuft noch und zeigt so die Airing-Ansicht.
     let airing = id % 2 == 1;
@@ -560,6 +572,7 @@ async fn jellyfin(video: Option<PathBuf>, copies: usize) -> MockServer {
             let count = SHOWS.iter().find(|s| s.0 == series).map_or(3, |s| s.3.min(12));
             let items: Vec<Value> = (1..=count).map(|n| json!({
                 "Id": format!("{series}-e{n}"), "Name": format!("Episode {n}"), "SeriesName": "Demo",
+                "Path": demo_path(&series, n),
                 "ParentIndexNumber": if n > 8 { 2 } else { 1 }, "IndexNumber": n,
                 "RunTimeTicks": 14_400_000_000u64, "ImageTags": {"Primary": "demo"},
                 "Overview": format!("Demo overview of episode {n}: the party travels on and meets someone from the past."),

@@ -106,6 +106,7 @@ fn described_by(download: &Download) -> LibraryItem {
         unplayed_count: None,
         position_secs: 0,
         favorite: false,
+        german: None,
     }
 }
 
