@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "musubi"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3182,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-anilist"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-core"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-domain"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-gui"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-jellyfin"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "musubi-domain",
  "reqwest",
@@ -3285,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-kura"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "musubi-domain",
  "reqwest",
@@ -3300,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-player"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "musubi-domain",
@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "musubi-store"
-version = "0.10.5"
+version = "0.11.0"
 dependencies = [
  "directories",
  "keyring-core",
