@@ -146,7 +146,8 @@ async fn direct_stream_is_preferred_and_token_stays_out_of_the_url() {
                 "MediaStreams": [
                     {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "IsExternal": true,
                      "Language": "ger", "DisplayTitle": "German"},
-                    {"Type": "Subtitle", "Index": 4, "Codec": "ass", "IsExternal": false}
+                    {"Type": "Subtitle", "Index": 4, "Codec": "ass", "IsExternal": false},
+                    {"Type": "Subtitle", "Index": 5, "Codec": "subrip", "IsExternal": false}
                 ]
             }]
         })))
@@ -162,6 +163,15 @@ async fn direct_stream_is_preferred_and_token_stays_out_of_the_url() {
     );
     assert!(!url.contains("tok"));
     assert_eq!(target.subtitles.len(), 1);
+    // The second track inside the file; the styled one before it is left to the player.
+    assert_eq!(target.embedded_text.len(), 1);
+    assert_eq!(target.embedded_text[0].track, 1);
+    assert!(
+        target.embedded_text[0]
+            .url
+            .expose_secret()
+            .ends_with("/Videos/i/ms/Subtitles/5/Stream.srt")
+    );
     assert!(
         target.subtitles[0]
             .url

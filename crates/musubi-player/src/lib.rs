@@ -29,13 +29,22 @@ pub struct SubtitleTrack {
     pub language: Option<String>,
 }
 
-/// Ein Eintrag der Wiedergabeliste. Die URL kann Zugangsdaten enthalten.
+/// A plain text subtitle track inside the video, also to be had as a file of its own.
+#[derive(Debug, Clone)]
+pub struct EmbeddedSubtitle {
+    /// Its place among the subtitle tracks of the video, counted from 0.
+    pub track: i32,
+    pub url: SecretString,
+}
+
+/// A playlist entry. Its URLs may carry credentials.
 #[derive(Debug, Clone)]
 pub struct PlayItem {
     pub url: SecretString,
     pub title: String,
     pub start_secs: Option<f64>,
     pub subtitles: Vec<SubtitleTrack>,
+    pub embedded: Vec<EmbeddedSubtitle>,
 }
 
 #[derive(Debug, Clone)]

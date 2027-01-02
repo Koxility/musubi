@@ -9,7 +9,8 @@ use std::time::Duration;
 use musubi_domain::{Download, ItemKind, LibraryItem, Previews};
 use musubi_jellyfin::{PlaybackTarget, ProgressReport};
 use musubi_player::{
-    EndReason, OpenRequest, PlayItem, PlayerCommand, PlayerEvent, SessionHandle, SubtitleTrack,
+    EmbeddedSubtitle, EndReason, OpenRequest, PlayItem, PlayerCommand, PlayerEvent, SessionHandle,
+    SubtitleTrack,
 };
 use secrecy::SecretString;
 use tokio::sync::mpsc;
@@ -74,6 +75,19 @@ fn file_uri(path: &std::path::Path) -> Result<SecretString> {
 }
 
 fn play_item(entry: &QueueEntry, source: &Source) -> Result<PlayItem> {
+    let embedded = match source {
+        Source::Stream(target) => target
+            .embedded_text
+            .iter()
+            .filter_map(|s| {
+                Some(EmbeddedSubtitle {
+                    track: i32::try_from(s.track).ok()?,
+                    url: s.url.clone(),
+                })
+            })
+            .collect(),
+        Source::Local => Vec::new(),
+    };
     let (url, subtitles) = match (source, &entry.local) {
         (Source::Stream(target), _) => (
             target.url.clone(),
@@ -113,6 +127,7 @@ fn play_item(entry: &QueueEntry, source: &Source) -> Result<PlayItem> {
         title: entry.title.clone(),
         start_secs: entry.resume_secs,
         subtitles,
+        embedded,
     })
 }
 
@@ -478,6 +493,7 @@ impl Core {
                 title: format!("{title} · Trailer"),
                 start_secs: None,
                 subtitles: vec![],
+                embedded: Vec::new(),
             },
         })
     }
