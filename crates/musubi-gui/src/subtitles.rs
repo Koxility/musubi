@@ -116,6 +116,7 @@ pub fn parse(raw: &str) -> (Vec<Run>, Place) {
     }
     text.push_str(rest);
     push_run(&mut runs, text, italic);
+    single_breaks(&mut runs);
     trim(&mut runs);
     (runs, place)
 }
@@ -137,6 +138,25 @@ fn push_run(runs: &mut Vec<Run>, text: String, italic: bool) {
     if !text.is_empty() {
         runs.push(Run { text, italic });
     }
+}
+
+/// Leaves one break wherever there are several, and none of the Windows kind. The text
+/// stack would take `\r\n` as two breaks and leave an empty line between.
+fn single_breaks(runs: &mut Vec<Run>) {
+    let mut broken = false;
+    for run in runs.iter_mut() {
+        run.text = run
+            .text
+            .replace('\r', "\n")
+            .chars()
+            .filter(|&c| {
+                let keep = c != '\n' || !broken;
+                broken = c == '\n';
+                keep
+            })
+            .collect();
+    }
+    runs.retain(|run| !run.text.is_empty());
 }
 
 /// Removes the space around the whole line.
@@ -367,6 +387,13 @@ mod tests {
         cues.add(Source::Track(1), s(1), s(2), "Kept");
         cues.set_file(Source::Track(1), "<html>404</html>");
         assert_eq!(cues.due(1, s(1))[0].text(), "Kept");
+    }
+
+    #[test]
+    fn a_windows_line_break_is_one_break() {
+        assert_eq!(plain("One\r\nTwo").0, "One\nTwo");
+        assert_eq!(plain("One\rTwo\r\n").0, "One\nTwo");
+        assert_eq!(plain("<i>One</i>\r\n\\NTwo").0, "One\nTwo");
     }
 
     #[test]
