@@ -73,6 +73,20 @@ const SUBTITLE_SHARE: f32 = 0.042;
 const SUBTITLE_SIZE: (f32, f32) = (16.0, 46.0);
 /// Distance of subtitles from the edges, and clear of the title and the controls.
 const SUBTITLE_EDGE: f32 = 32.0;
+/// Room left and right of a subtitle, as a share of the picture's width.
+const SUBTITLE_SIDE: f32 = 0.05;
+/// Where the copies that shade a subtitle letter lie: a thin rim and a drop to the lower right.
+const SUBTITLE_SHADOW: [(f32, f32); 9] = [
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (-1.0, 1.0),
+    (0.0, 1.0),
+    (1.0, 1.0),
+    (2.0, 2.0),
+];
 /// How long to wait for the next part of an external subtitle file.
 const SUBTITLE_TIMEOUT: u64 = 20;
 const SUBTITLE_UNDER_TITLE: f32 = 96.0;
@@ -1481,26 +1495,33 @@ fn track_menu<'a>(session: &Session, video: &Video, kind: TrackKind) -> Element<
 /// The text lines due now, each at the top, middle or bottom of the window.
 fn subtitle_layer<'a>(session: &Session, video: &Video, controls: bool) -> Element<'a, Msg> {
     let track: i32 = video.pipeline().property("current-text");
-    let due: Vec<(Place, String)> = lock(&session.cues)
+    let due = lock(&session.cues)
         .due(track, video.position())
         .into_iter()
         .map(|cue| (cue.place, cue.text.clone()))
         .collect();
+    let (width, height) = video.size();
+    subtitle_overlay(due, width as f32 / height.max(1) as f32, controls)
+}
+
+/// `aspect` is the picture's width by its height; lines stay within the picture.
+fn subtitle_overlay<'a>(
+    due: Vec<(Place, String)>,
+    aspect: f32,
+    controls: bool,
+) -> Element<'a, Msg> {
     responsive(move |size| {
         let text_size = (size.height * SUBTITLE_SHARE).clamp(SUBTITLE_SIZE.0, SUBTITLE_SIZE.1);
+        let picture = size.width.min(size.height * aspect);
+        let side = (size.width - picture) / 2.0 + picture * SUBTITLE_SIDE;
         let block = |place: Place| {
-            let lines = due.iter().filter(|(p, _)| *p == place).map(|(_, line)| {
-                container(
-                    text(line.clone())
-                        .size(text_size)
-                        .color(theme::ON_VIDEO)
-                        .align_x(Center),
-                )
-                .padding([2.0, theme::S2])
-                .style(theme::on_picture)
-                .into()
-            });
-            container(column(lines).spacing(theme::S1).align_x(Center)).center_x(Fill)
+            let lines = due
+                .iter()
+                .filter(|(p, _)| *p == place)
+                .map(|(_, line)| shaded(line.clone(), text_size));
+            container(column(lines).spacing(theme::S1).width(Fill))
+                .width(Fill)
+                .padding(iced::padding::left(side).right(side))
         };
         let (top, bottom) = if controls {
             (SUBTITLE_UNDER_TITLE, SKIP_BOTTOM)
@@ -1508,17 +1529,47 @@ fn subtitle_layer<'a>(session: &Session, video: &Video, controls: bool) -> Eleme
             (SUBTITLE_EDGE, SUBTITLE_EDGE)
         };
         stack![
-            block(Place::Top).padding(iced::padding::top(top)),
+            block(Place::Top).padding(iced::padding::left(side).right(side).top(top)),
             block(Place::Middle).center_y(Fill),
             block(Place::Bottom)
                 .align_bottom(Fill)
-                .padding(iced::padding::bottom(bottom)),
+                .padding(iced::padding::left(side).right(side).bottom(bottom)),
         ]
         .width(Fill)
         .height(Fill)
         .into()
     })
     .into()
+}
+
+/// One subtitle in white over dark copies of itself.
+fn shaded<'a>(line: String, size: f32) -> Element<'a, Msg> {
+    const REACH: f32 = 2.0;
+    // Every copy gets the same room, so all of them break into lines alike.
+    let copy = |(x, y): (f32, f32), color| {
+        container(
+            text(line.clone())
+                .size(size)
+                .font(theme::SEMIBOLD)
+                .color(color)
+                .width(Fill)
+                .align_x(Center),
+        )
+        .padding(
+            iced::padding::left(REACH + x)
+                .right(REACH - x)
+                .top(REACH + y)
+                .bottom(REACH - y),
+        )
+    };
+    SUBTITLE_SHADOW
+        .iter()
+        .fold(stack![], |layers, &at| {
+            layers.push(copy(at, theme::ON_VIDEO_SHADOW))
+        })
+        .push(copy((0.0, 0.0), theme::ON_VIDEO))
+        .width(Fill)
+        .into()
 }
 
 fn loading<'a>() -> Element<'a, Msg> {

@@ -53,6 +53,8 @@ const PLANNED: Color = Color::from_rgb8(0x8a, 0x94, 0xa6);
 
 /// Text and icons over the video.
 pub const ON_VIDEO: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.94);
+/// Behind subtitle letters, so they stay readable on bright pictures.
+pub const ON_VIDEO_SHADOW: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.45);
 pub const ON_VIDEO_MUTED: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.62);
 
 // Spacing.
