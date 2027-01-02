@@ -4,6 +4,12 @@ All notable changes to Musubi are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.11.3] - 2027-01-02
+
+### Fixed
+
+- **Two-line subtitles sit close together again.** Files with Windows line breaks left an empty line between the two.
+
 ## [0.11.2] - 2027-01-02
 
 ### Added
@@ -374,6 +380,7 @@ First release.
 - Playback needs GStreamer with `gst-plugins-base`, `-good`, `-bad` and `gst-libav`.
 - You need your own AniList client ID; see the README.
 
+[0.11.3]: https://github.com/Koxility/musubi/releases/tag/v0.11.3
 [0.11.2]: https://github.com/Koxility/musubi/releases/tag/v0.11.2
 [0.11.1]: https://github.com/Koxility/musubi/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Koxility/musubi/releases/tag/v0.11.0
